@@ -54,6 +54,7 @@ from ..core.schemas import (
 from ..core.secret_store import encrypt
 
 router = APIRouter(tags=["profiles"])
+MAX_PROFILE_PAGE_SIZE = 500
 
 # ---------------------------------------------------------------------------
 # 环境
@@ -66,6 +67,11 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
                   op: str = "contains", sort: str = "last_opened", order: str = "desc",
                   page: int = 1, page_size: int = 50, identity_only: bool = False, status_only: bool = False):
     """环境列表：支持关键词 + 字段/运算符、分组、标签、打开状态、排序与分页。"""
+    # A single oversized page forces a full-table serialization over a 4-table
+    # join. Clamp to the largest size used by our own SDK instead of trusting
+    # the query parameter (keep negative values tolerated for compatibility).
+    page = max(page, 1)
+    page_size = min(max(page_size, 1), MAX_PROFILE_PAGE_SIZE)
     # Agent identity lookups only return id/name. Validate the selected process
     # at /status and each page action instead of polling every running window.
     if not status_only and (not identity_only or status or sort == "status"):

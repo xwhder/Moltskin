@@ -58,6 +58,32 @@ def test_jobs_global_concurrency_cap_across_batches():
     assert peak == jobs.GLOBAL_MAX_WORKERS
 
 
+def test_jobs_create_returns_detached_snapshot():
+    entered = threading.Event()
+    release = threading.Event()
+
+    def work(_item_id: str) -> None:
+        entered.set()
+        release.wait(timeout=3.0)
+
+    snapshot = jobs.create("snapshot-test", [{"id": "p1", "name": "n1"}], work, workers=1)
+    try:
+        assert entered.wait(timeout=3.0)
+        snapshot["done"] = 999
+        snapshot["items"][0]["state"] = "corrupted"
+        live = jobs.get(snapshot["id"])
+        assert live is not None
+        assert live["done"] == 0
+        assert live["items"][0]["state"] != "corrupted"
+    finally:
+        release.set()
+
+    deadline = time.time() + 5.0
+    while time.time() < deadline and jobs.get(snapshot["id"])["state"] != "finished":
+        time.sleep(0.02)
+    assert jobs.get(snapshot["id"])["state"] == "finished"
+
+
 def test_table_import_commit_concurrency_capped_to_two(api, monkeypatch):
     from moltskin.services.core import table_import
 

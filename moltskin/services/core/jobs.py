@@ -89,7 +89,10 @@ def create(action: str, items: list[dict[str, str]], worker: Callable[[str], Non
 
     thread = threading.Thread(target=run, name=f"moltskin-{action}", daemon=True)
     thread.start()
-    return job
+    with _lock:
+        # The worker mutates this dict under _lock; hand out a stable snapshot
+        # instead of a live object that can change while FastAPI serializes it.
+        return _copy(job)
 
 
 def get(job_id: str) -> dict[str, Any] | None:

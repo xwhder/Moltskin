@@ -147,7 +147,31 @@ const out = {};
 for (const lang of langs) {
   out[lang] = inputs.map((s) => [s, i18n.t(s, lang)]);
 }
-process.stdout.write(JSON.stringify({ dirTrace, out }));
+
+// Memoization probe: a repeated dynamic string must not re-run the 69 regexes.
+// Patch inside the vm context so the sandbox's String prototype is instrumented.
+vm.runInContext(`
+  globalThis.__matchCalls = 0;
+  globalThis.__origMatch = String.prototype.match;
+  String.prototype.match = function (...args) {
+    globalThis.__matchCalls += 1;
+    return globalThis.__origMatch.apply(this, args);
+  };
+`, sandbox);
+const probeSrc = "覆盖 77 / 88 窗";
+const first = i18n.t(probeSrc, "en");
+const firstMatches = sandbox.__matchCalls;
+sandbox.__matchCalls = 0;
+const second = i18n.t(probeSrc, "en");
+const secondMatches = sandbox.__matchCalls;
+vm.runInContext(`
+  String.prototype.match = globalThis.__origMatch;
+`, sandbox);
+// Re-registering a dictionary must invalidate memoized results.
+i18n._registerDict("en", { static: { "删除": "REMOVED" }, tpl: [] });
+const afterReload = i18n.t("删除", "en");
+const cacheProbe = { first, second, firstMatches, secondMatches, afterReload };
+process.stdout.write(JSON.stringify({ dirTrace, out, cacheProbe }));
 """
     proc = subprocess.run(
         ["node", "-e", node_script, str(i18n_path)],
@@ -159,6 +183,11 @@ process.stdout.write(JSON.stringify({ dirTrace, out }));
     payload = json.loads(proc.stdout)
     dir_trace = payload["dirTrace"]
     results = payload["out"]
+    cache_probe = payload["cacheProbe"]
+    assert cache_probe["first"] == cache_probe["second"] == "Covers 77 / 88 windows"
+    assert cache_probe["firstMatches"] > 0
+    assert cache_probe["secondMatches"] == 0
+    assert cache_probe["afterReload"] == "REMOVED"
 
     assert dir_trace["en"] == {"htmlDir": "ltr", "bodyDir": "ltr", "isRtl": False}
     assert dir_trace["fa"] == {"htmlDir": "rtl", "bodyDir": "rtl", "isRtl": True}

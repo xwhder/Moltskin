@@ -55,6 +55,20 @@ def test_loopback_request_allowed_with_security_headers():
     assert r.headers.get("cache-control") == "no-store"
 
 
+def test_profile_listing_clamps_oversized_page_size():
+    with TestClient(main.app) as client:
+        token = security.get_token()
+        headers = {"Host": "127.0.0.1:8765", "Authorization": f"Bearer {token}"}
+        r = client.get("/api/v1/profiles", params={"page_size": 1000000}, headers=headers)
+        assert r.status_code == 200
+        assert r.json()["data"]["page_size"] == 500
+
+        r = client.get("/api/v1/profiles", params={"page": -5, "page_size": -1}, headers=headers)
+        assert r.status_code == 200
+        assert r.json()["data"]["page"] == 1
+        assert r.json()["data"]["page_size"] == 1
+
+
 def test_lan_ip_allowed_only_for_authenticated_api_unless_explicitly_whitelisted(monkeypatch):
     with TestClient(main.app) as client:
         token = security.get_token()

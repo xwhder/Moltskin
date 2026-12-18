@@ -35,6 +35,11 @@
   // Lazy per-language dictionary cache (loaded on demand from /i18n/<lang>.json)
   const LOADED_DICTS = new Map();
   const PENDING_DICTS = new Map();
+  // Translation runs for every text node on every language change and for every
+  // DOM mutation in non-zh-CN panels. Memoize completed top-level translations
+  // to avoid rescanning the same string against all regex patterns repeatedly.
+  const TRANSLATION_CACHE = new Map();
+  const TRANSLATION_CACHE_MAX = 2000;
 
   function _compileTplPairs(tplPairs) {
     const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -61,6 +66,8 @@
     const compiledTpls = _compileTplPairs(payload.tpl || []);
     const dict = { staticMap, compiledTpls };
     LOADED_DICTS.set(lang, dict);
+    // A freshly registered dictionary may override earlier pattern-only results.
+    TRANSLATION_CACHE.clear();
     return dict;
   }
 
@@ -130,7 +137,7 @@
     }
   }
 
-  function translateText(src, lang, depth = 0) {
+  function translateTextUncached(src, lang, depth = 0) {
     if (!src || lang === "zh-CN" || depth > 3) return src;
     const trimmed = src.trim();
     if (!trimmed) return src;
@@ -167,25 +174,40 @@
           const rendered = targetTpl.replace(/\$\{(\d+)\}/g, (_, k) => {
             const idx = Number(k);
             const val = m[idx] != null ? m[idx] : "";
-            return ZH_CHAR_RE.test(val) ? translateText(val, lang, depth + 1) : val;
+            return ZH_CHAR_RE.test(val) ? translateTextUncached(val, lang, depth + 1) : val;
           });
           return src.replace(trimmed, rendered);
         }
       }
       const seqMatch = trimmed.match(/^#(\d+)\s+(.+)$/);
       if (seqMatch) {
-        const inner = translateText(seqMatch[2], lang, depth + 1);
+        const inner = translateTextUncached(seqMatch[2], lang, depth + 1);
         if (inner !== seqMatch[2]) return src.replace(trimmed, `#${seqMatch[1]} ${inner}`);
       }
       if (trimmed.includes(" · ")) {
         const parts = trimmed.split(" · ");
-        const mapped = parts.map((pt) => translateText(pt, lang, depth + 1));
+        const mapped = parts.map((pt) => translateTextUncached(pt, lang, depth + 1));
         if (mapped.some((v, idx) => v !== parts[idx])) {
           return src.replace(trimmed, mapped.join(" · "));
         }
       }
     }
     return src;
+  }
+
+  function translateText(src, lang, depth = 0) {
+    // Only cache top-level lookups: nested calls carry an internal depth and
+    // must stay uncached so recursive results can never be reused incorrectly.
+    if (depth !== 0 || !src || lang === "zh-CN") return translateTextUncached(src, lang, depth);
+    const key = lang + "\u0000" + src;
+    const cached = TRANSLATION_CACHE.get(key);
+    if (cached !== undefined) return cached;
+    const translated = translateTextUncached(src, lang, depth);
+    if (TRANSLATION_CACHE.size >= TRANSLATION_CACHE_MAX) {
+      TRANSLATION_CACHE.delete(TRANSLATION_CACHE.keys().next().value);
+    }
+    TRANSLATION_CACHE.set(key, translated);
+    return translated;
   }
 
   function pageUnitForLang(lang) {
