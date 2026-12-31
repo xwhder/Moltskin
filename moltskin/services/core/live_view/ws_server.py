@@ -8,15 +8,19 @@ import json
 import socket
 import struct
 import threading
+import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from .. import cdp
+from .. import cdp, security
 
 if TYPE_CHECKING:
     from .manager import LiveViewportManager
 
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_WS_CONNECTIONS = 64
+WS_PING_INTERVAL_SEC = 30.0
+WS_IDLE_TIMEOUT_SEC = 75.0
 
 
 def _normalize_url(raw: str) -> str:
@@ -40,6 +44,7 @@ class _ServerWebSocketConn:
         self._buf = bytearray()
         self._send_lock = threading.Lock()
         self._closed = False
+        self._last_rx = time.monotonic()
 
     def close(self) -> None:
         if self._closed:
@@ -67,7 +72,19 @@ class _ServerWebSocketConn:
     def recv_text(self) -> str | None:
         frag_buf: bytearray | None = None
         while not self._closed:
-            b0, b1 = self._read_exact(2)
+            try:
+                b0, b1 = self._read_exact(2)
+            except TimeoutError:
+                if frag_buf is not None or self._buf:
+                    return None
+                if time.monotonic() - self._last_rx >= WS_IDLE_TIMEOUT_SEC:
+                    return None
+                try:
+                    self._send_raw(0x9, b"")
+                except OSError:
+                    return None
+                continue
+            self._last_rx = time.monotonic()
             fin = bool(b0 & 0x80)
             opcode = b0 & 0x0F
             masked = bool(b1 & 0x80)
@@ -150,6 +167,7 @@ class _LoopbackWsServer:
         self._sock.bind(("127.0.0.1", 0))
         self._sock.listen(32)
         self.port: int = self._sock.getsockname()[1]
+        self._conn_slots = threading.BoundedSemaphore(MAX_WS_CONNECTIONS)
         self._thread = threading.Thread(target=self._accept_loop, name="live-ws-srv", daemon=True)
         self._thread.start()
 
@@ -159,9 +177,34 @@ class _LoopbackWsServer:
                 conn, _addr = self._sock.accept()
             except OSError:
                 break
-            threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
+            if not self._conn_slots.acquire(blocking=False):
+                try:
+                    conn.settimeout(0.2)
+                    conn.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                    conn.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                continue
+            try:
+                threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
+            except Exception:  # noqa: BLE001
+                self._conn_slots.release()
+                try:
+                    conn.close()
+                except OSError:
+                    pass
 
     def _handle_client(self, conn: socket.socket) -> None:
+        try:
+            self._serve_client(conn)
+        finally:
+            self._conn_slots.release()
+
+    def _serve_client(self, conn: socket.socket) -> None:
         conn.settimeout(8.0)
         buf = bytearray()
         try:
@@ -200,6 +243,11 @@ class _LoopbackWsServer:
             for line in lines[1:]:
                 k, _, v = line.partition(":")
                 headers[k.strip().lower()] = v.strip()
+            origin = headers.get("origin", "")
+            if origin and not security.is_allowed_origin(origin):
+                conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                conn.close()
+                return
             sec_key = headers.get("sec-websocket-key", "")
             if not sec_key:
                 conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
@@ -216,7 +264,7 @@ class _LoopbackWsServer:
                 f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
             )
             conn.sendall(resp.encode("latin-1"))
-            conn.settimeout(None)
+            conn.settimeout(WS_PING_INTERVAL_SEC)
         except Exception:
             try:
                 conn.close()
