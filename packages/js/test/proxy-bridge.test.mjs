@@ -124,3 +124,23 @@ test("resolveProxy normalizes socks5-tls aliases and always enables ProxyBridge"
     }
   }
 });
+
+test("resolveProxy handles raw percent signs and valid UTF-8 percent-encoding in credentials (#370)", async () => {
+  const cases = [
+    ["http://user:100%sure@127.0.0.1:8080", "user", "100%sure"],
+    ["socks5://u%20name:p%C3%A9ss%ZZ@127.0.0.1:1080", "u name", "péss%ZZ"],
+    ["http://user:100%25sure%40pw@127.0.0.1:8080", "user", "100%sure@pw"],
+    ["http://user:%C3%28@127.0.0.1:8080", "user", "%C3%28"],
+  ];
+  for (const [url, expectedUser, expectedPass] of cases) {
+    const { proxyServer, bridge } = await resolveProxy(url);
+    try {
+      assert.ok(bridge, `expected ProxyBridge for ${url}`);
+      assert.equal(proxyServer, bridge.url);
+      assert.equal(bridge.upstream.username, expectedUser, `username mismatch for ${url}`);
+      assert.equal(bridge.upstream.password, expectedPass, `password mismatch for ${url}`);
+    } finally {
+      if (bridge) await bridge.close();
+    }
+  }
+});

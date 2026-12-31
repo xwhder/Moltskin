@@ -388,6 +388,17 @@ export class ProxyBridge {
   }
 }
 
+function safeDecodeURIComponent(value) {
+  if (!value) return "";
+  return value.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
 export async function resolveProxy(proxyUrl) {
   const raw = String(proxyUrl || "").trim();
   if (!raw) {
@@ -410,8 +421,8 @@ export async function resolveProxy(proxyUrl) {
     throw new Error(`Invalid proxy URL (missing host): ${proxyUrl}`);
   }
   const port = Number(parsed.port) || (protocol === "socks5" ? 1080 : (protocol === "https" || protocol === "socks5-tls") ? 443 : 8080);
-  const username = parsed.username ? decodeURIComponent(parsed.username) : "";
-  const password = parsed.password ? decodeURIComponent(parsed.password) : "";
+  const username = safeDecodeURIComponent(parsed.username);
+  const password = safeDecodeURIComponent(parsed.password);
 
   if (username || password || protocol === "https" || protocol === "socks5-tls") {
     const bridge = await new ProxyBridge({ protocol, host, port, username, password }).start();
