@@ -206,6 +206,9 @@ def build_catalog() -> tuple[dict[str, InstalledBuild], str | None, str | None]:
             candidates.extend(root.glob(pat))
         for candidate in sorted(set(candidates)):
             try:
+                rel_parts = candidate.relative_to(root).parts
+                if any(part.startswith((".staging-", ".backup-")) for part in rel_parts):
+                    continue
                 binary = candidate.resolve(strict=True)
                 if not binary.is_relative_to(root) or not binary.is_file():
                     continue
