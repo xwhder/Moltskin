@@ -56,19 +56,38 @@ test("safeExtractArchive extracts clean archives and blocks traversal and absolu
     _safeExtractArchive(goodTar, stageOk);
     assert.equal(fs.readFileSync(path.join(stageOk, "ok.txt"), "utf8"), "hello world");
 
-    // Traversal path archive
+    // Build traversal & symlink archives via Python tarfile (portable across GNU tar & bsdtar)
+    const pyBin = process.platform === "win32" ? "python" : "python3";
     const travTar = path.join(base, "trav.tar.gz");
-    if (process.platform !== "win32") {
-      fs.writeFileSync(path.join(base, "outside.txt"), "bad");
-      execFileSync("tar", ["-czf", travTar, "-C", src, "../outside.txt"]);
-      assert.throws(() => _safeExtractArchive(travTar, path.join(base, "stage-bad1")), /Unsafe archive entry/);
+    let madeTrav = false;
+    try {
+      execFileSync(
+        pyBin,
+        [
+          "-c",
+          `import io, tarfile, sys
+with tarfile.open(sys.argv[1], "w:gz") as tf:
+    data = b"bad"
+    ti = tarfile.TarInfo("../outside.txt")
+    ti.size = len(data)
+    tf.addfile(ti, io.BytesIO(data))`,
+          travTar,
+        ],
+        { stdio: "ignore" },
+      );
+      madeTrav = fs.existsSync(travTar);
+    } catch {
+      madeTrav = false;
+    }
+    if (madeTrav) {
+      const stageTrav = path.join(base, "stage-trav");
+      fs.mkdirSync(stageTrav, { recursive: true });
+      assert.throws(() => _safeExtractArchive(travTar, stageTrav), /Unsafe archive entry/);
     }
 
-    // Build an archive with an absolute symlink via Python tarfile if available (portable across OSes)
     const symTar = path.join(base, "sym.tar.gz");
     let madeSym = false;
     try {
-      const pyBin = process.platform === "win32" ? "python" : "python3";
       execFileSync(
         pyBin,
         [
