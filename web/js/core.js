@@ -821,6 +821,29 @@ function askConfirm({ title, text, okText = "确定", danger = false }) {
 }
 $("confirmOk").onclick = () => closeModal("confirmMask", true);
 
+/* Runs a proxy check. When an SSH server on the route shows a new host key, the user can compare and accept it. */
+async function checkProxyApi(path, options) {
+  const result = await api(path, options);
+  const change = result?.ssh_host_key_change;
+  // The answer arrives late: never replace a confirmation the user is already looking at.
+  if (!change || $("confirmMask").open) return result;
+  const accepted = await askConfirm({
+    title: "SSH 主机密钥已变更",
+    text: `<div class="mono" dir="ltr" style="overflow-wrap:anywhere">${esc(change.endpoint)}</div>
+      <p>服务器的密钥与之前保存的不同，已拒绝连接。可能是服务器重装过，也可能有人在冒充它以获取你的密码。请先在服务器上或向服务商核对指纹。</p>
+      <div>已保存的指纹</div><div class="mono" dir="ltr" style="overflow-wrap:anywhere">${esc(change.saved_fingerprint)}</div>
+      <div style="margin-top:8px">当前指纹</div><div class="mono" dir="ltr" style="overflow-wrap:anywhere">${esc(change.fingerprint)}</div>`,
+    okText: "信任新密钥并重新检测",
+    danger: true,
+  });
+  if (!accepted) return result;
+  await api("/security/ssh-host-keys/trust", {
+    method: "POST",
+    body: JSON.stringify({ endpoint: change.endpoint, fingerprint: change.fingerprint }),
+  });
+  return checkProxyApi(path, options);
+}
+
 /* ---------------- 路由 ---------------- */
 const mobileNav = $("mobileNavDrawer");
 const desktopNav = document.querySelector(".side");

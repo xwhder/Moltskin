@@ -435,7 +435,7 @@ $("fTestCustomProxyBtn").onclick = async (e) => {
     const fProto = $("fCustomProto").value;
     const fSshKey = fProto === "ssh" ? ($("fCustomSshPrivateKey")?.value || "").trim() : "";
     const fSshPp = (fProto === "ssh" && fSshKey) ? ($("fCustomSshPassphrase")?.value || "") : "";
-    const res = await api("/proxies/test", {
+    const res = await checkProxyApi("/proxies/test", {
       method: "POST",
       body: JSON.stringify({
         protocol: fProto,
@@ -534,7 +534,7 @@ if ($("pTestInlineBtn")) {
       const pProto = $("pProtocol").value;
       const pSshKey = pProto === "ssh" ? ($("pSshPrivateKey")?.value || "").trim() : "";
       const pSshPp = (pProto === "ssh" && pSshKey) ? ($("pSshPassphrase")?.value || "") : "";
-      const res = await api("/proxies/test", {
+      const res = await checkProxyApi("/proxies/test", {
         method: "POST",
         body: JSON.stringify({
           protocol: pProto,

@@ -167,6 +167,253 @@ def test_shared_bookmarks_import_and_nondestructive_chromium_merge(tmp_path, dat
         assert "My Personal Star" in names_after
 
 
+def test_sync_bookmarks_keep_personal_entries_inside_managed_folders(data_dir, monkeypatch):
+    from moltskin.services.core import launcher
+    from moltskin.services.core._launcher import start as launcher_start
+
+    monkeypatch.setattr(launcher.chromium, "prepare_launch", lambda *a, **kw: (["unused"], "159.0.8154.113"))
+
+    def _stop_at_popen(*args, **kwargs):
+        raise OSError("stop-at-popen-boundary")
+
+    monkeypatch.setattr(launcher_start.subprocess, "Popen", _stop_at_popen)
+
+    with TestClient(main.app, headers={"Authorization": f"Bearer {get_token()}"}) as client:
+        prof = client.post("/api/v1/profiles", json={"name": "bm-folder-preserve"}).raise_for_status().json()["data"]
+        pid = prof["id"]
+        profile_dir = Path(prof["user_data_dir"])
+        bm_file = profile_dir / "Default" / "Bookmarks"
+
+        work_bm = (
+            client.post(
+                "/api/v1/bookmarks",
+                json={"title": "Team Portal", "url": "https://team.example/portal", "folder": "Work"},
+            )
+            .raise_for_status()
+            .json()["data"]
+        )
+
+        # First launch syncs the managed `Work` folder onto disk before Popen.
+        with pytest.raises(launcher.LaunchError):
+            launcher.launch(pid)
+        tree_1 = json.loads(bm_file.read_text(encoding="utf-8"))
+        bar_1 = tree_1["roots"]["bookmark_bar"]
+        work_1 = next(c for c in bar_1["children"] if c["name"] == "Work")
+        assert (work_1.get("meta_info") or {}).get("moltskin_managed") == "1"
+
+        # Simulate the user adding personal bookmarks at root and inside `Work` (including nested subfolders).
+        bar_1["children"].append(
+            {
+                "date_added": "13350000000000091",
+                "guid": "00000000-0000-4000-8000-000000000091",
+                "id": "91",
+                "meta_info": {"custom_tag": "keep-root"},
+                "name": "Root Personal",
+                "type": "url",
+                "url": "https://personal.example/91",
+            }
+        )
+        work_1["children"].extend(
+            [
+                {
+                    "date_added": "13350000000000092",
+                    "guid": "00000000-0000-4000-8000-000000000092",
+                    "id": "92",
+                    "meta_info": {"custom_tag": "keep-work"},
+                    "name": "Work Personal 1",
+                    "type": "url",
+                    "url": "https://personal.example/92",
+                },
+                {
+                    "children": [
+                        {
+                            "children": [
+                                {
+                                    "date_added": "13350000000000095",
+                                    "guid": "00000000-0000-4000-8000-000000000095",
+                                    "id": "95",
+                                    "name": "Deep Spec",
+                                    "type": "url",
+                                    "url": "https://personal.example/95",
+                                }
+                            ],
+                            "date_added": "13350000000000094",
+                            "guid": "00000000-0000-4000-8000-000000000094",
+                            "id": "94",
+                            "name": "Q4",
+                            "type": "folder",
+                        }
+                    ],
+                    "date_added": "13350000000000093",
+                    "guid": "00000000-0000-4000-8000-000000000093",
+                    "id": "93",
+                    "name": "Drafts",
+                    "type": "folder",
+                },
+                {
+                    "date_added": "13350000000000096",
+                    "guid": "00000000-0000-4000-8000-000000000096",
+                    "id": "96",
+                    "name": "Work Personal 2",
+                    "type": "url",
+                    "url": "https://personal.example/96",
+                },
+            ]
+        )
+        bm_file.write_text(json.dumps(tree_1, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        # Second launch + an immediate consecutive sync must preserve personal entries without duplicates.
+        with pytest.raises(launcher.LaunchError):
+            launcher.launch(pid)
+        active_bms = client.get("/api/v1/bookmarks").raise_for_status().json()["data"]
+        bookmarks_warmup.sync_bookmarks_to_chromium_profile(profile_dir, active_bms)
+
+        assert list((profile_dir / "Default").glob("*.tmp")) == []
+        tree_2 = json.loads(bm_file.read_text(encoding="utf-8"))
+        bar_2 = tree_2["roots"]["bookmark_bar"]["children"]
+
+        root_personal = next(c for c in bar_2 if c.get("url") == "https://personal.example/91")
+        assert (root_personal["id"], root_personal["meta_info"]) == ("91", {"custom_tag": "keep-root"})
+
+        work_2 = next(c for c in bar_2 if c["name"] == "Work")
+        assert [c["name"] for c in work_2["children"]] == [
+            "Team Portal",
+            "Work Personal 1",
+            "Drafts",
+            "Work Personal 2",
+        ]
+        wp1 = work_2["children"][1]
+        assert (wp1["id"], wp1["guid"], wp1["meta_info"]) == (
+            "92",
+            "00000000-0000-4000-8000-000000000092",
+            {"custom_tag": "keep-work"},
+        )
+        deep = work_2["children"][2]["children"][0]["children"][0]
+        assert (deep["id"], deep["url"]) == ("95", "https://personal.example/95")
+        assert work_2["children"][3]["id"] == "96"
+
+        def _collect_guids_and_ids(nodes):
+            guids, ids = [], []
+            for n in nodes:
+                if n.get("guid"):
+                    guids.append(n["guid"])
+                if n.get("id"):
+                    ids.append(n["id"])
+                if n.get("children"):
+                    g2, i2 = _collect_guids_and_ids(n["children"])
+                    guids.extend(g2)
+                    ids.extend(i2)
+            return guids, ids
+
+        all_guids, all_ids = _collect_guids_and_ids(bar_2)
+        assert len(all_guids) == len(set(all_guids))
+        assert len(all_ids) == len(set(all_ids))
+
+        # Revoking the managed `Work` folder while another folder `Ops` is synced demotes `Work`
+        # (stripping `moltskin_managed`) and retains its personal subtree; empty `Ops` is dropped later.
+        client.delete(f"/api/v1/bookmarks/{work_bm['id']}").raise_for_status()
+        ops_bm = (
+            client.post(
+                "/api/v1/bookmarks",
+                json={"title": "Ops Dashboard", "url": "https://ops.example/dash", "folder": "Ops"},
+            )
+            .raise_for_status()
+            .json()["data"]
+        )
+        bookmarks_warmup.sync_bookmarks_to_chromium_profile(
+            profile_dir, client.get("/api/v1/bookmarks").raise_for_status().json()["data"]
+        )
+        tree_3 = json.loads(bm_file.read_text(encoding="utf-8"))
+        bar_3 = tree_3["roots"]["bookmark_bar"]["children"]
+        work_demoted = next(c for c in bar_3 if c["name"] == "Work")
+        assert "moltskin_managed" not in (work_demoted.get("meta_info") or {})
+        assert [c["id"] for c in work_demoted["children"]] == ["92", "93", "96"]
+        assert any(c["name"] == "Ops" for c in bar_3)
+
+        # Removing `Ops` (which holds no personal items) drops `Ops`, and re-adding a managed bookmark
+        # to `Work` merges cleanly without creating duplicate `Work` folders or GUID collisions.
+        client.delete(f"/api/v1/bookmarks/{ops_bm['id']}").raise_for_status()
+        client.post(
+            "/api/v1/bookmarks",
+            json={"title": "Team Wiki", "url": "https://team.example/wiki", "folder": "Work"},
+        ).raise_for_status()
+        bookmarks_warmup.sync_bookmarks_to_chromium_profile(
+            profile_dir, client.get("/api/v1/bookmarks").raise_for_status().json()["data"]
+        )
+        tree_4 = json.loads(bm_file.read_text(encoding="utf-8"))
+        bar_4 = tree_4["roots"]["bookmark_bar"]["children"]
+        assert all(c["name"] != "Ops" for c in bar_4)
+        work_folders = [c for c in bar_4 if c["name"] == "Work"]
+        assert len(work_folders) == 1
+        assert [c["name"] for c in work_folders[0]["children"]] == [
+            "Team Wiki",
+            "Work Personal 1",
+            "Drafts",
+            "Work Personal 2",
+        ]
+        guids_4, ids_4 = _collect_guids_and_ids(bar_4)
+        assert len(guids_4) == len(set(guids_4))
+        assert len(ids_4) == len(set(ids_4))
+
+
+def test_sync_bookmarks_preserves_moved_demoted_folder_when_sharing_resumes(tmp_path):
+    path = tmp_path / "Default" / "Bookmarks"
+    work = {"id": "team", "title": "Team", "url": "https://team.example/", "folder": "Work"}
+    ops = {"id": "ops", "title": "Ops", "url": "https://ops.example/", "folder": "Ops"}
+    mine = {
+        "type": "url",
+        "name": "Mine",
+        "url": "https://mine.example/",
+        "id": "91",
+        "guid": "00000000-0000-4000-8000-000000000091",
+        "meta_info": {"tag": "keep"},
+    }
+
+    def sync(*bookmarks):
+        bookmarks_warmup.sync_bookmarks_to_chromium_profile(tmp_path, list(bookmarks))
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    data = sync(work, ops)
+    folder = next(c for c in data["roots"]["bookmark_bar"]["children"] if c["name"] == "Work")
+    managed_guid = folder["guid"]
+    folder["children"].append(mine)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    # Work becomes personal. The user then moves it under Archive in Chromium.
+    data = sync(ops)
+    bar = data["roots"]["bookmark_bar"]["children"]
+    demoted = next(c for c in bar if c["name"] == "Work")
+    bar.remove(demoted)
+    assert demoted["children"] == [mine]
+    assert "moltskin_managed" not in demoted.get("meta_info", {})
+    archive = {
+        "type": "folder",
+        "name": "Archive",
+        "children": [demoted],
+        "id": "110",
+        "guid": "00000000-0000-4000-8000-000000000110",
+    }
+    bar.append(archive)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    restored = dict(work, id="new-team")
+    moved_guid = None
+    for _ in range(2):
+        bar = sync(restored, ops)["roots"]["bookmark_bar"]["children"]
+        assert sorted(c["name"] for c in bar) == ["Archive", "Ops", "Work"]
+        shared = next(c for c in bar if c["name"] == "Work")
+        assert shared["guid"] == managed_guid
+        assert [entry["url"] for entry in shared["children"]] == [work["url"]]
+        personal = next(c for c in bar if c["name"] == "Archive")
+        assert len(personal["children"]) == 1
+        moved = personal["children"][0]
+        if moved_guid is None:
+            moved_guid = moved["guid"]
+            assert moved_guid and moved_guid != managed_guid
+        assert moved["id"] != shared["id"]
+        assert personal == dict(archive, children=[dict(demoted, guid=moved_guid)])
+
+
 def test_window_arrangement_bounds_layouts():
     grid = window_manager.compute_window_bounds(4, layout="grid", screen_width=1600, screen_height=900, gap=10)
     assert len(grid) == 4

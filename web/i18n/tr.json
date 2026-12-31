@@ -6074,6 +6074,12 @@
     "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", aynı ana sürümü veya daha yenisini seçin. Eski çekirdekleri test etmek için yeni bir profil oluşturun.",
     "SSH 动态转发": "SSH Dinamik Tünel",
     "SSH 私钥（可选 · 与密码二选一，加密保存在本地）": "SSH Özel Anahtarı (isteğe bağlı · parola veya anahtar, yerelde şifrelenir)",
+    "SSH 主机密钥已变更": "SSH ana makine anahtarı değişti",
+    "服务器的密钥与之前保存的不同，已拒绝连接。可能是服务器重装过，也可能有人在冒充它以获取你的密码。请先在服务器上或向服务商核对指纹。": "Sunucunun anahtarı kayıtlı olandan farklı olduğu için bağlantı reddedildi. Sunucu yeniden kurulmuş olabilir ya da biri parolanızı almak için onun yerine geçiyor olabilir. Önce parmak izini sunucuda veya sağlayıcınızla doğrulayın.",
+    "已保存的指纹": "Kayıtlı parmak izi",
+    "当前指纹": "Geçerli parmak izi",
+    "信任新密钥并重新检测": "Yeni anahtara güven ve yeniden denetle",
+    "主机密钥已再次变化或已处理，请重新检测代理": "Ana makine anahtarı yeniden değişti veya zaten işlendi. Proxy'yi yeniden denetleyin",
     "SSH 私钥（可选 · 与密码二选一）": "SSH Özel Anahtarı (isteğe bağlı · parola veya anahtar)",
     "从文件导入私钥": "Anahtar Dosyası İçe Aktar",
     "选择 SSH 私钥文件": "SSH özel anahtar dosyasını seç",
@@ -7022,6 +7028,14 @@
     [
       "格式不正确的字段：${X}",
       "Hatalı biçimlendirilmiş alan: ${1}"
+    ],
+    [
+      "SSH 主机密钥已变更，已拒绝连接 ${X}（已保存 ${X}，当前 ${X}）",
+      "SSH ana makine anahtarı değişti, bağlantı reddedildi: ${1} (kayıtlı ${2}, geçerli ${3})"
+    ],
+    [
+      "前置 SSH 隧道主机密钥已变更，已拒绝连接 ${X}（已保存 ${X}，当前 ${X}）",
+      "Ön SSH tünelinin ana makine anahtarı değişti, bağlantı reddedildi: ${1} (kayıtlı ${2}, geçerli ${3})"
     ],
     [
       "连接上游代理失败：${X}",

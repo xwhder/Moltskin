@@ -6074,6 +6074,12 @@
     "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", bitte dieselbe oder eine neuere Hauptversion wählen. Für ältere Kernel ein neues Profil erstellen.",
     "SSH 动态转发": "SSH-Dynamische Weiterleitung",
     "SSH 私钥（可选 · 与密码二选一，加密保存在本地）": "SSH-Privatschlüssel (optional · Passwort oder Schlüssel, lokal verschlüsselt)",
+    "SSH 主机密钥已变更": "SSH-Hostschlüssel hat sich geändert",
+    "服务器的密钥与之前保存的不同，已拒绝连接。可能是服务器重装过，也可能有人在冒充它以获取你的密码。请先在服务器上或向服务商核对指纹。": "Der Schlüssel des Servers weicht vom gespeicherten ab, daher wurde die Verbindung abgelehnt. Vielleicht wurde der Server neu installiert, oder jemand gibt sich als dieser Server aus, um dein Passwort zu erhalten. Prüfe den Fingerabdruck zuerst auf dem Server oder bei deinem Anbieter.",
+    "已保存的指纹": "Gespeicherter Fingerabdruck",
+    "当前指纹": "Aktueller Fingerabdruck",
+    "信任新密钥并重新检测": "Neuem Schlüssel vertrauen und erneut prüfen",
+    "主机密钥已再次变化或已处理，请重新检测代理": "Der Hostschlüssel hat sich erneut geändert oder wurde bereits bearbeitet. Prüfe den Proxy erneut",
     "SSH 私钥（可选 · 与密码二选一）": "SSH-Privatschlüssel (optional · Passwort oder Schlüssel)",
     "从文件导入私钥": "Schlüsseldatei importieren",
     "选择 SSH 私钥文件": "SSH-Privatschlüsseldatei auswählen",
@@ -7022,6 +7028,14 @@
     [
       "格式不正确的字段：${X}",
       "Ungültig formatiertes Feld: ${1}"
+    ],
+    [
+      "SSH 主机密钥已变更，已拒绝连接 ${X}（已保存 ${X}，当前 ${X}）",
+      "SSH-Hostschlüssel geändert, Verbindung abgelehnt: ${1} (gespeichert ${2}, aktuell ${3})"
+    ],
+    [
+      "前置 SSH 隧道主机密钥已变更，已拒绝连接 ${X}（已保存 ${X}，当前 ${X}）",
+      "Hostschlüssel des vorgeschalteten SSH-Tunnels geändert, Verbindung abgelehnt: ${1} (gespeichert ${2}, aktuell ${3})"
     ],
     [
       "连接上游代理失败：${X}",

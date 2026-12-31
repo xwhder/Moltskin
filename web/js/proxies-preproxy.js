@@ -185,7 +185,7 @@ if ($("proxyPageTestPreproxyBtn")) {
     const btn = $("proxyPageTestPreproxyBtn");
     btn.disabled = true;
     try {
-      const res = await api("/proxies/preproxy/probe", { method: "POST", body: JSON.stringify({}) });
+      const res = await checkProxyApi("/proxies/preproxy/probe", { method: "POST", body: JSON.stringify({}) });
       if (res?.status === "ok" || res?.status === "slow") {
         const geo = [countryNameZh(res.country), res.city].filter(Boolean).join(" · ");
         toast(`前置代理可用：${res.relay_url} → ${res.exit_ip}${geo ? " · " + geo : ""}${res.latency_ms != null ? " · " + res.latency_ms + "ms" : ""}`);
@@ -254,7 +254,7 @@ if ($("preproxyProbeBtn")) {
     }
     btn.disabled = true;
     try {
-      const res = await api("/proxies/preproxy/probe", {
+      const res = await checkProxyApi("/proxies/preproxy/probe", {
         method: "POST",
         body: JSON.stringify({ relay_url: inputUrl || null }),
       });
@@ -546,7 +546,7 @@ async function _saveProxyItemRelay({ andCheck = false } = {}) {
       out.textContent = "已保存，正在使用新前置策略检测连通性…";
     }
     const ch = typeof activeProxyCheckChannel === "function" ? activeProxyCheckChannel() : "ipinfo";
-    const r = await api(`/proxies/${encodeURIComponent(pid)}/check?channel=${encodeURIComponent(ch)}`, { method: "POST" });
+    const r = await checkProxyApi(`/proxies/${encodeURIComponent(pid)}/check?channel=${encodeURIComponent(ch)}`, { method: "POST" });
     await refreshProxies();
     if (out && typeof renderProbeResult === "function") {
       renderProbeResult(out, r, false);

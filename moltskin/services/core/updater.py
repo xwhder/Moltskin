@@ -651,6 +651,7 @@ class UpdateManager:
                 return
 
             # Fallback for source checkouts / Windows installer handoff: reveal or open verified installer
+            is_win_installer = sys.platform == "win32" and dest_file.suffix.lower() in (".exe", ".msi")
             if sys.platform == "darwin":
                 subprocess.Popen(["/usr/bin/open", str(dest_file)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 ready_message = (
@@ -658,9 +659,14 @@ class UpdateManager:
                     "（本地窗口数据与登录态 100% 保留）。"
                 )
             elif sys.platform == "win32":
+                if is_win_installer:
+                    try:
+                        launcher.stop_all_active(actor="self-update")
+                    except Exception:  # noqa: BLE001
+                        pass
                 os.startfile(str(dest_file))  # type: ignore[attr-defined]
                 ready_message = (
-                    f"v{info['latest_version']} 安装程序已校验通过并启动，请按安装向导完成升级"
+                    f"v{info['latest_version']} 安装程序已校验通过并启动，正在自动退出当前后台服务以完成无缝覆盖"
                     "（本地窗口数据与登录态将保留）。"
                 )
             else:
@@ -674,6 +680,8 @@ class UpdateManager:
                 saved_path=str(dest_file),
                 message=ready_message,
             )
+            if is_win_installer and not os.environ.get("PYTEST_CURRENT_TEST"):
+                self._schedule_windows_installer_handoff_exit()
         except Exception as exc:  # noqa: BLE001
             part_file.unlink(missing_ok=True)
             self._set_job(
@@ -681,6 +689,31 @@ class UpdateManager:
                 error=str(exc) or "下载更新失败",
                 message="",
             )
+
+    def _schedule_windows_installer_handoff_exit(self) -> None:
+        """Close the Windows Control Panel window and shut down the headless daemon after spawning Setup.exe (#384)."""
+        def _worker() -> None:
+            time.sleep(0.8)
+            try:
+                from moltskin._platforms.windows import WindowsPlatform, find_process_for_user_data
+
+                win = WindowsPlatform()
+                for prof_name in ("manager-desktop", "manager-browser"):
+                    prof = config.DATA_DIR / prof_name
+                    if prof.is_dir() and win.chromium_owns_directory(prof):
+                        pid = find_process_for_user_data(prof)
+                        if pid:
+                            win.send_stop(pid, "chromium")
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                from . import main as core_main
+
+                core_main.request_daemon_shutdown(delay_sec=0.25)
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _apply_macos_dmg_update(self, dmg_path: Path, target_app: Path, version: str) -> None:
         """Mount verified DMG, check signature, spawn detached atomic replacer, and relaunch."""

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **SSH Host Key Pinning**: SSH proxies and SSH jump hosts now remember the server's host key after the first successful login. If the key changes, the connection is refused before the password is sent, and the proxy check shows both fingerprints so that a reinstalled server can be accepted.
 - **AI Schedule Management (`Issue #348`)**:
   - Side Agent `create_recurring_schedule` now supports one-off dates (`run_at`), several daily times (`run_times`) and `weekdays`. Previously `once` was accepted without a date and never fired, `check_proxies` was always rejected, and `keep_open` / `close` fell back to the default.
   - Added Side Agent `list_schedules` / `manage_schedule` (update, pause, resume, delete) and MCP `update_schedule` / `delete_schedule`; MCP `create_schedule` accepts every trigger mode.

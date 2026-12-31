@@ -99,7 +99,7 @@ function populateQuickProxyPoolSelect(selectedId = "") {
 function openQuickProxyModal(profileId, seqLabel = "") {
   const p = state.profiles.find((x) => x.id === profileId);
   if (!p) return;
-  if (p.status === "running") {
+  if (p.status === "running" || p.status === "starting" || p.status === "stopping" || state.busy.has(profileId)) {
     return toast("请先关闭该浏览器窗口再修改代理", true);
   }
   quickProxyProfileId = profileId;
@@ -285,11 +285,11 @@ $("qpTestBtn").onclick = async () => {
           testBody.relay_url = qpRelayUrl;
           testBody.relay_proxy_id = qpRelayNode;
         }
-        res = await api("/proxies/test", { method: "POST", body: JSON.stringify(testBody) });
+        res = await checkProxyApi("/proxies/test", { method: "POST", body: JSON.stringify(testBody) });
       } else {
         const qs = new URLSearchParams({ channel });
         if (quickProxyProfileId) qs.set("exclude_profile_id", quickProxyProfileId);
-        res = await api(`/proxies/${pid}/check?${qs.toString()}`, { method: "POST" });
+        res = await checkProxyApi(`/proxies/${pid}/check?${qs.toString()}`, { method: "POST" });
         await refreshProxies();
         await refresh({ silent: true });
       }
@@ -308,7 +308,7 @@ $("qpTestBtn").onclick = async () => {
       const qpProto = $("qpType").value;
       const qpSshKey = qpProto === "ssh" ? ($("qpSshPrivateKey")?.value || "").trim() : "";
       const qpSshPp = (qpProto === "ssh" && qpSshKey) ? ($("qpSshPassphrase")?.value || "") : "";
-      res = await api("/proxies/test", {
+      res = await checkProxyApi("/proxies/test", {
         method: "POST",
         body: JSON.stringify({
           protocol: qpProto,

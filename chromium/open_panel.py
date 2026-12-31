@@ -177,7 +177,11 @@ def _restart_stale_version_service_if_idle(port: int, data: Path) -> None:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         token = (data / "api.token").read_text(encoding="utf-8").strip()
-        conn.request("POST", "/api/v1/system/prepare-quit", headers={"Authorization": f"Bearer {token}"})
+        conn.request(
+            "POST",
+            "/api/v1/system/prepare-quit",
+            headers={"Authorization": f"Bearer {token}", "X-Moltskin-Shutdown": "1"},
+        )
         conn.getresponse().read(4096)
     except (OSError, ValueError, http.client.HTTPException):
         pass
@@ -249,12 +253,24 @@ def _ensure_panel_preferences(profile: Path, data: Path | None = None) -> None:
 
 def ensure_service(port: int, data: Path, log) -> None:
     _restart_stale_version_service_if_idle(port, data)
+    if service_matches(port, data):
+        return
     child = None
     if sys.platform == "win32":
         # Windows cannot pass the listening socket to a child by file
-        # descriptor, so the child binds the port itself. The panel lock keeps
-        # a double click from racing two starters, and the health proof below
-        # rejects a foreign service on the same port.
+        # descriptor, so the child binds the port itself. Check port readiness
+        # before spawning so reopening Moltskin never launches a duplicate
+        # headless pythonw.exe --serve that clobbers data/daemon.pid (#384).
+        if not _port_is_free(port):
+            wait_until = time.monotonic() + 3.0
+            while time.monotonic() < wait_until:
+                if service_matches(port, data):
+                    return
+                if _port_is_free(port):
+                    break
+                time.sleep(0.15)
+            else:
+                raise RuntimeError(f"Port {port} is occupied by a different service or data directory.")
         try:
             child = subprocess.Popen(
                 [sys.executable, str(Path(__file__).resolve()), "--serve"],
@@ -499,6 +515,9 @@ def open_manager(port: int, data: Path) -> None:
 
 def _serve(port: int, listener: socket.socket | None = None, data: Path | None = None) -> int:
     sys.path.insert(0, str(ROOT))
+    if listener is None and not _port_is_free(port):
+        # Refuse to clobber or unlink an active owner's daemon.pid if the port is already bound.
+        return 1
     pid_file = None
     if data is not None:
         data.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -506,9 +525,15 @@ def _serve(port: int, listener: socket.socket | None = None, data: Path | None =
         pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
     try:
         import uvicorn
+        from moltskin.services.core import main as core_main
+
         server = uvicorn.Server(uvicorn.Config("moltskin.services.core.main:app", host="127.0.0.1",
                                                port=port, access_log=False))
-        server.run(sockets=[listener] if listener is not None else None)
+        core_main.register_daemon_shutdown_hook(lambda: setattr(server, "should_exit", True))
+        try:
+            server.run(sockets=[listener] if listener is not None else None)
+        finally:
+            core_main.register_daemon_shutdown_hook(None)
     finally:
         if pid_file is not None:
             try:
@@ -520,13 +545,14 @@ def _serve(port: int, listener: socket.socket | None = None, data: Path | None =
 
 
 def _read_background_resident_flag(data: Path) -> bool:
+    default_resident = sys.platform != "win32"
     flag = data / "background_resident"
     if not flag.is_file():
-        return True
+        return default_resident
     try:
         return flag.read_text(encoding="utf-8").strip() != "0"
     except OSError:
-        return True
+        return default_resident
 
 
 def _has_visible_macos_window(pid: int) -> bool:
@@ -561,7 +587,18 @@ def _is_manager_panel_open(data: Path) -> bool:
 
 
 def _sweep_bundle_residual_processes() -> None:
-    """Terminate any lingering processes executed from inside the current Moltskin.app bundle."""
+    """Terminate any lingering processes executed from inside the current packaged bundle/install root."""
+    if sys.platform == "win32":
+        from moltskin._platforms.windows import WindowsPlatform, normalized_path
+
+        win = WindowsPlatform()
+        exe_norm = normalized_path(sys.executable)
+        root_prefix = normalized_path(ROOT).rstrip("\\/") + os.sep
+        if not exe_norm.startswith(root_prefix):
+            return
+        for pid in win.pids_under_directory(ROOT, exclude_pids={os.getpid(), os.getppid()}):
+            _terminate_pid(pid, timeout_sec=2.0)
+        return
     if sys.platform != "darwin":
         return
     exe = os.path.realpath(sys.executable)
@@ -640,6 +677,23 @@ def service_status(port: int, data: Path) -> dict:
 def _terminate_pid(pid: int, timeout_sec: float = 4.0) -> None:
     if pid <= 1:
         return
+    if sys.platform == "win32":
+        from moltskin._platforms.windows import WindowsPlatform
+
+        win = WindowsPlatform()
+        if not win.pid_alive(pid):
+            return
+        win.send_stop(pid, "chromium")
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            if not win.pid_alive(pid):
+                return
+            time.sleep(0.1)
+        win.send_kill(pid)
+        kill_deadline = time.monotonic() + 2.0
+        while time.monotonic() < kill_deadline and win.pid_alive(pid):
+            time.sleep(0.05)
+        return
     try:
         os.kill(pid, signal.SIGTERM)
     except OSError:
@@ -651,10 +705,11 @@ def _terminate_pid(pid: int, timeout_sec: float = 4.0) -> None:
         except OSError:
             return
         time.sleep(0.1)
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except OSError:
-        pass
+    if hasattr(signal, "SIGKILL"):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 def quit_manager(port: int, data: Path) -> None:
@@ -663,7 +718,11 @@ def quit_manager(port: int, data: Path) -> None:
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=12)
         try:
             token = (data / "api.token").read_text(encoding="utf-8").strip()
-            conn.request("POST", "/api/v1/system/prepare-quit", headers={"Authorization": f"Bearer {token}"})
+            conn.request(
+                "POST",
+                "/api/v1/system/prepare-quit",
+                headers={"Authorization": f"Bearer {token}", "X-Moltskin-Shutdown": "1"},
+            )
             conn.getresponse().read(4096)
         except (OSError, ValueError, http.client.HTTPException):
             pass
@@ -676,6 +735,10 @@ def quit_manager(port: int, data: Path) -> None:
     if pid_file.is_file():
         try:
             daemon_pid = int(pid_file.read_text(encoding="utf-8").strip())
+            # Give Uvicorn's clean shutdown hook a brief window to finish lifespan teardown first.
+            grace_deadline = time.monotonic() + 2.0
+            while time.monotonic() < grace_deadline and not _port_is_free(port):
+                time.sleep(0.1)
             _terminate_pid(daemon_pid, timeout_sec=5.0)
         except (OSError, ValueError):
             pass
@@ -684,13 +747,19 @@ def quit_manager(port: int, data: Path) -> None:
         except OSError:
             pass
 
-    # Sweep any lingering child processes inside Moltskin.app so macOS never blocks Trash/uninstall
+    # Sweep any lingering child processes inside Moltskin.app / Windows {app} so uninstall/upgrade never locks files
     _sweep_bundle_residual_processes()
 
 
 def _port_is_free(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if sys.platform == "win32":
+            excl_opt = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if excl_opt is not None:
+                with contextlib.suppress(OSError):
+                    probe.setsockopt(socket.SOL_SOCKET, excl_opt, 1)
+        else:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind(("127.0.0.1", port))
             return True

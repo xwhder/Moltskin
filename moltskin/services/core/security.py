@@ -455,7 +455,11 @@ def is_external_secret_route(method: str, path: str) -> bool:
         return True
     if _path_matches_prefix(path, "/api/v1/backup"):
         return True
-    if path in ("/api/v1/security/rotate-key", "/api/v1/security/reset-key"):
+    if path in (
+        "/api/v1/security/rotate-key",
+        "/api/v1/security/reset-key",
+        "/api/v1/security/ssh-host-keys/trust",
+    ):
         return True
     if _path_matches_prefix(path, "/api/v1/auth/tokens") and m in ("POST", "DELETE"):
         return True

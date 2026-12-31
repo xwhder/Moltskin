@@ -481,8 +481,8 @@ class WindowsPlatform(PlatformAdapter):
                 rows.append((pid, command))
         return rows
 
-    def process_executable(self, pid: int) -> str | None:
-        if sys.platform != "win32" or not 0 < pid <= 2**31 - 1:
+    def process_image_path(self, pid: int) -> str | None:
+        if sys.platform != "win32" or not isinstance(pid, int) or not 0 < pid <= 2**31 - 1:
             return None
         kernel32 = _kernel32_lib()
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
@@ -493,9 +493,52 @@ class WindowsPlatform(PlatformAdapter):
             size = wintypes.DWORD(len(buffer))
             if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
                 return None
-            return Path(buffer.value).name or None
+            return buffer.value or None
         finally:
             kernel32.CloseHandle(handle)
+
+    def process_executable(self, pid: int) -> str | None:
+        image_path = self.process_image_path(pid)
+        if not image_path:
+            return None
+        return Path(image_path).name or None
+
+    def pids_under_directory(
+        self,
+        root_dir: Path | str,
+        *,
+        exclude_pids: set[int] | None = None,
+    ) -> list[int]:
+        """Return active PIDs whose executable image path resides under ``root_dir``."""
+        if sys.platform != "win32":
+            return []
+        prefix = normalized_path(root_dir).rstrip("\\/") + os.sep
+        excluded = set(exclude_pids or ())
+        kernel32 = _kernel32_lib()
+        snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        invalid = wintypes.HANDLE(-1).value
+        if not snapshot or int(snapshot) == invalid:
+            return []
+        pids: list[int] = []
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(entry)
+            if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+                return []
+            while True:
+                pid = int(entry.th32ProcessID)
+                if pid > 0 and pid not in excluded:
+                    pids.append(pid)
+                if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                    break
+        finally:
+            kernel32.CloseHandle(snapshot)
+        matched: list[int] = []
+        for pid in pids:
+            img = self.process_image_path(pid)
+            if img and normalized_path(img).startswith(prefix):
+                matched.append(pid)
+        return matched
 
     def process_start_kwargs(self) -> dict:
         return {"creationflags": 0x00000200}  # CREATE_NEW_PROCESS_GROUP

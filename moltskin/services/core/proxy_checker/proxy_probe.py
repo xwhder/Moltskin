@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from .. import db, geoip, proxy_settings
+from .. import db, geoip, proxy_settings, ssh_known_hosts
 from ..proxy_bridge import ProxyBridge
 from ..proxy_settings import normalize_host
 from ..secret_store import decrypt
@@ -31,6 +31,7 @@ def _is_proxy_auth_error(exc_or_text: Any) -> bool:
             "ssh 私钥",
             "ssh 代理缺少用户名",
             "permission denied",
+            "主机密钥已变更",
         )
     )
 
@@ -487,6 +488,9 @@ def check_proxy(
             tried_relay=tried_relay,
             can_relay=diag_can_relay,
         )
+        if refusal := ssh_known_hosts.refusal_in(last_error):
+            failed["error"] = last_error
+            failed["ssh_host_key_change"] = refusal
         return failed
 
     result = enrich_fn(

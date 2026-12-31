@@ -10,7 +10,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from ..core import db, geoip, launcher, proxy_checker, proxy_parser, proxy_settings, security, social_accounts
+from ..core import db, geoip, launcher, profile_defaults, proxy_checker, proxy_parser, proxy_settings, security, social_accounts
 from ..core.profile_helpers import get_profile_row, serialize_profile
 from ..core.proxy_settings import chromium_proxy_server, normalize_host
 from ..core.schemas import ProxyCreate, ProxyUpdate
@@ -1247,6 +1247,46 @@ def probe_preproxy_endpoint(payload: PreproxyProbeRequest = Body(default_factory
     return {"data": res}
 
 
+def _proxy_binding_sync_fields(
+    conn: sqlite3.Connection,
+    profile_row: sqlite3.Row,
+    target_proxy_id: str | None,
+) -> dict[str, Any]:
+    """Mirror PATCH /profiles/{id} WebRTC & locale_auto alignment when binding or unbinding a proxy."""
+    updates: dict[str, Any] = {"proxy_id": target_proxy_id}
+    prev_proxy_id = profile_row["proxy_id"] if "proxy_id" in profile_row.keys() else None
+    cur_webrtc = str(profile_row["webrtc_policy"] or "standard") if "webrtc_policy" in profile_row.keys() else "standard"
+    if target_proxy_id and cur_webrtc == "standard":
+        updates["webrtc_policy"] = "proxy"
+    elif not target_proxy_id and prev_proxy_id and cur_webrtc == "proxy":
+        updates["webrtc_policy"] = "standard"
+
+    row_locale_auto = (
+        int(profile_row["locale_auto"])
+        if "locale_auto" in profile_row.keys() and profile_row["locale_auto"] is not None
+        else 1
+    )
+    if target_proxy_id != prev_proxy_id and row_locale_auto == 1:
+        if target_proxy_id:
+            p_geo = conn.execute(
+                "SELECT timezone, country, exit_ip FROM proxies WHERE id=?",
+                (target_proxy_id,),
+            ).fetchone()
+            if p_geo is not None:
+                px_lang, px_tz = profile_defaults.resolve_ip_locale(
+                    proxy_country=p_geo["country"] or "",
+                    proxy_timezone=p_geo["timezone"] or "",
+                    proxy_exit_ip=p_geo["exit_ip"] or "",
+                    allow_cached_direct_ip=False,
+                )
+                updates["browser_timezone"] = px_tz
+                updates["browser_language"] = px_lang
+        else:
+            updates["browser_timezone"] = ""
+            updates["browser_language"] = ""
+    return updates
+
+
 @router.put("/api/v1/profiles/{profile_id}/proxy")
 def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, request: Request):
     check_res: dict[str, Any] | None = None
@@ -1255,7 +1295,7 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
         profile = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
         if profile is None:
             raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": "环境不存在"})
-        if profile["status"] == "running" or launcher._active_session(conn, profile_id):
+        if profile["status"] in ("starting", "running", "stopping") or launcher._active_session(conn, profile_id):
             raise HTTPException(409, detail={"code": "PROFILE_RUNNING", "message": "请先关闭该浏览器窗口再修改代理"})
 
         if payload.mode == "direct":
@@ -1365,9 +1405,12 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest, re
                     auto_refresh=payload.auto_refresh,
                 )
 
+        sync_fields = _proxy_binding_sync_fields(conn, profile, target_proxy_id)
+        sync_fields["updated_at"] = db.now()
+        assignments = ", ".join(f"{col}=?" for col in sync_fields)
         conn.execute(
-            "UPDATE profiles SET proxy_id=?, updated_at=? WHERE id=?",
-            (target_proxy_id, db.now(), profile_id),
+            f"UPDATE profiles SET {assignments} WHERE id=?",
+            (*sync_fields.values(), profile_id),
         )
 
     has_relay_override = any(v is not None for v in (payload.relay_mode, payload.relay_url, payload.relay_proxy_id))
@@ -1505,12 +1548,15 @@ def batch_assign_profile_proxies(payload: BatchProxyAssignRequest, request: Requ
         ts = db.now()
         proxy_cursor = 0
         for pid in clean_pids:
-            prof = conn.execute("SELECT id, name, status FROM profiles WHERE id=?", (pid,)).fetchone()
+            prof = conn.execute(
+                "SELECT id, name, status, proxy_id, webrtc_policy, locale_auto FROM profiles WHERE id=?",
+                (pid,),
+            ).fetchone()
             if prof is None:
                 missing_profiles += 1
                 results.append({"id": pid, "ok": False, "status": "not_found", "message": "环境不存在"})
                 continue
-            if prof["status"] in ("running", "starting") or launcher._active_session(conn, pid):
+            if prof["status"] in ("starting", "running", "stopping") or launcher._active_session(conn, pid):
                 skipped_running += 1
                 results.append({"id": pid, "ok": False, "status": "skipped_running", "message": "环境正在运行，已自动跳过"})
                 continue
@@ -1532,9 +1578,12 @@ def batch_assign_profile_proxies(payload: BatchProxyAssignRequest, request: Requ
                 target_px = assigned_proxy_ids[proxy_cursor]
                 proxy_cursor += 1
 
+            sync_fields = _proxy_binding_sync_fields(conn, prof, target_px)
+            sync_fields["updated_at"] = ts
+            assignments = ", ".join(f"{col}=?" for col in sync_fields)
             conn.execute(
-                "UPDATE profiles SET proxy_id=?, updated_at=? WHERE id=?",
-                (target_px, ts, pid),
+                f"UPDATE profiles SET {assignments} WHERE id=?",
+                (*sync_fields.values(), pid),
             )
             updated_count += 1
             results.append({"id": pid, "ok": True, "status": "updated", "proxy_id": target_px})

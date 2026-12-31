@@ -6074,6 +6074,12 @@
     "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", seleziona la stessa versione principale o una successiva. Crea un nuovo profilo per testare kernel precedenti.",
     "SSH 动态转发": "Tunnel SSH Dinamico",
     "SSH 私钥（可选 · 与密码二选一，加密保存在本地）": "Chiave privata SSH (opzionale · password o chiave, cifrata in locale)",
+    "SSH 主机密钥已变更": "La chiave host SSH è cambiata",
+    "服务器的密钥与之前保存的不同，已拒绝连接。可能是服务器重装过，也可能有人在冒充它以获取你的密码。请先在服务器上或向服务商核对指纹。": "La chiave del server è diversa da quella salvata, quindi la connessione è stata rifiutata. Il server potrebbe essere stato reinstallato, oppure qualcuno potrebbe fingersi il server per ottenere la tua password. Verifica prima l’impronta sul server o con il tuo fornitore.",
+    "已保存的指纹": "Impronta salvata",
+    "当前指纹": "Impronta attuale",
+    "信任新密钥并重新检测": "Considera attendibile la nuova chiave e ricontrolla",
+    "主机密钥已再次变化或已处理，请重新检测代理": "La chiave host è cambiata di nuovo o è già stata gestita. Ricontrolla il proxy",
     "SSH 私钥（可选 · 与密码二选一）": "Chiave privata SSH (opzionale · password o chiave)",
     "从文件导入私钥": "Importa file chiave",
     "选择 SSH 私钥文件": "Seleziona file chiave privata SSH",
@@ -7022,6 +7028,14 @@
     [
       "格式不正确的字段：${X}",
       "Campo non valido: ${1}"
+    ],
+    [
+      "SSH 主机密钥已变更，已拒绝连接 ${X}（已保存 ${X}，当前 ${X}）",
+      "Chiave host SSH cambiata, connessione rifiutata: ${1} (salvata ${2}, attuale ${3})"
+    ],
+    [
+      "前置 SSH 隧道主机密钥已变更，已拒绝连接 ${X}（已保存 ${X}，当前 ${X}）",
+      "Chiave host del tunnel SSH a monte cambiata, connessione rifiutata: ${1} (salvata ${2}, attuale ${3})"
     ],
     [
       "连接上游代理失败：${X}",

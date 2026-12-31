@@ -16,7 +16,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.21"><img src="https://img.shields.io/badge/版本-v1.0.21-2563eb?style=flat-square" alt="v1.0.21"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.22"><img src="https://img.shields.io/badge/版本-v1.0.22-2563eb?style=flat-square" alt="v1.0.22"></a>
   <a href="https://github.com/yushui2022/Moltskin-Browser/releases"><img src="https://img.shields.io/github/downloads/yushui2022/Moltskin-Browser/total?style=flat-square&amp;label=%E4%B8%8B%E8%BD%BD%E9%87%8F&amp;color=brightgreen" alt="GitHub 下载量"></a>
   <img src="https://img.shields.io/badge/内核-Chromium_159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
   <img src="https://img.shields.io/badge/运行平台-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="运行平台">
@@ -31,7 +31,7 @@
   <a href="https://moltskin.org/zh/"><strong>官方网站</strong></a> ·
   <a href="https://moltskin.org/zh/tutorials/">实战攻略</a> ·
   <a href="#核心功能">核心功能</a> ·
-  <a href="#下载安装v1021">桌面端下载</a> ·
+  <a href="#下载安装v1022">桌面端下载</a> ·
   <a href="#ai-agentmcp-与-playwright">AI 与 MCP</a> ·
   <a href="#文档索引">文档</a> ·
   <a href="https://discord.gg/KaRR3RXVB">Discord</a> ·
@@ -47,7 +47,7 @@
 > **🤖 直接把仓库交给 Antigravity（`agy`）/ Claude Code / Codex 全自动部署与发帖（免手点面板）？** 直接把这句发给你的 AI：*「把 `https://github.com/yushui2022/Moltskin-Browser` 拉到本地，按仓库里的 [`docs/i18n/AI_QUICKSTART.zh-CN.md`](AI_QUICKSTART.zh-CN.md) 自动装好预编译内核与后台服务，帮我建好隔离窗口执行任务。」* —— **AI 直达入口**：[AI 零面板自动部署与发帖手册](AI_QUICKSTART.zh-CN.md) · [`SKILL.md`](../../skills/moltskin-browser/SKILL.md) · [`llms.txt`](../../llms.txt)
 
 <p align="center">
-  <img src="../screenshots/product-showcase.png" width="100%" alt="Moltskin v1.0.21 桌面控制台与多窗口 AI 操控">
+  <img src="../screenshots/product-showcase.png" width="100%" alt="Moltskin v1.0.22 桌面控制台与多窗口 AI 操控">
 </p>
 
 ## 核心功能
@@ -61,16 +61,16 @@
 
 ---
 
-## 下载安装（`v1.0.21`）
+## 下载安装（`v1.0.22`）
 
 | 平台 | 安装形态 | 直链下载 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | Apple Silicon `.dmg`（`v1.0.21`） | [`Moltskin-1.0.21-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-arm64.dmg) | Developer ID 签名 + Apple 公证（内置 Chromium `159.0.8154.113` `40/40` 内核） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-arm64.dmg.sha256) |
+| **macOS (`arm64`)** | Apple Silicon `.dmg`（`v1.0.22`） | [`Moltskin-1.0.22-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-macOS-arm64.dmg) | Developer ID 签名 + Apple 公证（内置 Chromium `159.0.8154.113` `42/42` 内核，含跨系统字体与 CDP 输入加固） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-macOS-arm64.dmg.sha256) |
 | **macOS (`x86_64`)** | Intel Mac `.dmg`（`v1.0.21`） | [`Moltskin-1.0.21-macOS-x86_64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-x86_64.dmg) | macOS 13+ Intel · Developer ID 签名 + Apple 公证（内置 Chromium `159.0.8154.113` `40/40` 内核） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-x86_64.dmg.sha256) |
-| **Windows (`x64`)** | 安装向导 `.exe`（`v1.0.21`） | [`Moltskin-1.0.21-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-Setup-x64.exe) | Windows 10/11 安装包（内置 Chromium `159.0.8154.113` `40/40` 内核与原生无边框 WCO 标题栏） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/SHA256SUMS.txt) |
-| **Windows (`x64`)** | 免安装便携 `.zip`（`v1.0.21`） | [`Moltskin-1.0.21-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-Windows-x64.zip) | 解压至无空格英文路径运行 `Moltskin.exe`（内置 `159.0.8154.113` `40/40` 内核） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/SHA256SUMS.txt) |
-| **Linux (`x86_64`)** | Ubuntu / Debian `.deb`（`v1.0.21`） | [`Moltskin-1.0.21-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-Linux-x64.deb) | 内置 Python 3.12 + Chromium `159.0.8154.113`（`38/38`） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/SHA256SUMS-linux.txt) |
-| **Linux (`x86_64`)** | 免安装便携 `.tar.gz`（`v1.0.21`） | [`Moltskin-1.0.21-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-Linux-x64.tar.gz) | 解压后运行 `./moltskin`（内置 `159.0.8154.113` `38/38`） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/SHA256SUMS-linux.txt) |
+| **Windows (`x64`)** | 安装向导 `.exe`（`v1.0.22`） | [`Moltskin-1.0.22-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-Setup-x64.exe) | Windows 10/11 安装包（内置 Chromium `159.0.8154.113` `42/42` 内核、无边框 WCO 标题栏、媒体设备与 CDP 输入加固） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/SHA256SUMS.txt) |
+| **Windows (`x64`)** | 免安装便携 `.zip`（`v1.0.22`） | [`Moltskin-1.0.22-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-Windows-x64.zip) | 解压至无空格英文路径运行 `Moltskin.exe`（内置 `159.0.8154.113` `42/42` 内核） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/SHA256SUMS.txt) |
+| **Linux (`x86_64`)** | Ubuntu / Debian `.deb`（`v1.0.22`） | [`Moltskin-1.0.22-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-Linux-x64.deb) | 内置 Python 3.12 + Chromium `159.0.8154.113`（`40/40`，含跨系统字体、媒体设备与 CDP 输入加固） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/SHA256SUMS-linux.txt) |
+| **Linux (`x86_64`)** | 免安装便携 `.tar.gz`（`v1.0.22`） | [`Moltskin-1.0.22-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-Linux-x64.tar.gz) | 解压后运行 `./moltskin`（内置 `159.0.8154.113` `40/40`） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/SHA256SUMS-linux.txt) |
 
 > **只想单独使用底层防关联 Chromium 内核（免面板、免后台服务）？** 直接下载 **macOS `arm64` / macOS `x64` / Windows `x64` / Linux `x64`** 预编译独立内核包，搭配 `--moltskin-*` 启动参数（或用 `moltskin kernel-args --os windows --seed 1000` 一键生成自洽参数）直连 Playwright / Puppeteer / DrissionPage / Go / Rust —— 详见 **[独立内核直连指南与参数速查表](KERNEL_STANDALONE.zh-CN.md)**。
 

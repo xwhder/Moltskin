@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 import socket
+import sqlite3
 import ssl
 from typing import Any
 
@@ -20,7 +21,7 @@ try:
 except ImportError:  # pragma: no cover - optional fallback guard
     asyncssh = None  # type: ignore[assignment]
 
-from . import proxy_settings
+from . import proxy_settings, ssh_known_hosts
 
 SSH_CONNECT_TIMEOUT = 20.0
 SSH_LOGIN_TIMEOUT = 20.0
@@ -94,6 +95,30 @@ def _load_client_keys(pem_text: str | None, passphrase: str | None) -> list[Any]
     ssh_mod = _require_asyncssh()
     pw = passphrase if (passphrase is not None and passphrase != "") else None
     return [ssh_mod.import_private_key(clean, passphrase=pw)]
+
+
+def _host_key_algs(pinned: str) -> list[str]:
+    """asyncssh's defaults, with the type of the pinned key first: a server may hold several keys.
+
+    Certificate algorithms are left out: no CA is trusted here, so they could never be verified.
+    """
+    defaults = [alg.decode("ascii") for alg in _require_asyncssh().public_key.get_default_public_key_algs()]
+    pinned_type = pinned.partition(" ")[0]
+    preferred = ("rsa-sha2-512", "rsa-sha2-256") if pinned_type == "ssh-rsa" else (pinned_type,)
+    return sorted(defaults, key=lambda alg: alg not in preferred)
+
+
+def _host_key_client(pinned: str) -> Any:
+    """An ``SSHClient`` that records the server's host key and accepts only *pinned*, or any key if ""."""
+
+    class _Client(_require_asyncssh().SSHClient):
+        offered = ""
+
+        def validate_host_public_key(self, _host: str, _addr: str, _port: int, key: Any) -> bool:
+            self.offered = " ".join(key.export_public_key("openssh").decode("ascii").split()[:2])
+            return not pinned or self.offered == pinned
+
+    return _Client()
 
 
 async def _close_stream_writer(writer: asyncio.StreamWriter | None) -> None:
@@ -267,6 +292,7 @@ class SshTunnelSession:
         self._conn: Any = None
         self._relay_pump: _RelaySocketPump | None = None
         self._connect_lock: asyncio.Lock | None = None
+        self._host_keys: dict[str, str] = {}
         self._closed = False
 
     def _lock(self) -> asyncio.Lock:
@@ -306,6 +332,7 @@ class SshTunnelSession:
         *,
         open_relay_stream: RelayStreamOpener | None,
         connect_timeout: float,
+        via: str = "",
     ) -> tuple[Any, _RelaySocketPump | None]:
         ssh_mod = _require_asyncssh()
         host = proxy_settings.normalize_host(str(self._proxy["host"])).strip("[]")
@@ -326,6 +353,14 @@ class SshTunnelSession:
         if not client_keys and not password_str:
             raise self._auth_error_cls(f"{self._label}认证失败（请提供登录密码或 SSH 私钥）")
 
+        endpoint = ssh_known_hosts.endpoint(host, port, via)
+        try:
+            stored = await asyncio.to_thread(ssh_known_hosts.lookup, endpoint)
+        except (OSError, sqlite3.Error) as exc:
+            raise self._bridge_error_cls(f"无法读取已保存的 SSH 主机密钥，已拒绝连接：{exc}") from exc
+        pinned = stored or self._host_keys.get(endpoint, "")
+        client = _host_key_client(pinned)
+
         sock: socket.socket | None = None
         pump: _RelaySocketPump | None = None
         if open_relay_stream is not None:
@@ -342,7 +377,10 @@ class SshTunnelSession:
             "client_keys": client_keys,
             "agent_path": None,
             "config": None,
-            "known_hosts": None,
+            # Empty lists, not None: None would accept every host key without asking the client.
+            "known_hosts": ([], [], []),
+            "server_host_key_algs": _host_key_algs(pinned),
+            "client_factory": lambda: client,
             "keepalive_interval": SSH_KEEPALIVE_INTERVAL,
             "keepalive_count_max": SSH_KEEPALIVE_COUNT_MAX,
             "connect_timeout": connect_timeout,
@@ -356,7 +394,9 @@ class SshTunnelSession:
                 ssh_mod.connect(host, port, **connect_kwargs),
                 timeout=max(connect_timeout, SSH_LOGIN_TIMEOUT) + 5.0,
             )
-            return conn, pump
+        except ssh_mod.HostKeyNotVerifiable as exc:
+            await self._cleanup_failed_attempt(sock, pump)
+            raise self._host_key_error(endpoint, pinned, client.offered) from exc
         except ssh_mod.PermissionDenied as exc:
             await self._cleanup_failed_attempt(sock, pump)
             prefix = "SSH " if self._label == "SSH" else self._label
@@ -390,6 +430,25 @@ class SshTunnelSession:
         except BaseException:
             await self._cleanup_failed_attempt(sock, pump)
             raise
+
+        try:
+            if not stored:
+                stored = await asyncio.to_thread(ssh_known_hosts.remember, endpoint, client.offered)
+                if stored != client.offered:  # another connection saw a different server first
+                    raise self._host_key_error(endpoint, stored, client.offered)
+        except BaseException:
+            conn.abort()
+            await self._cleanup_failed_attempt(sock, pump)
+            raise
+        self._host_keys[endpoint] = client.offered
+        return conn, pump
+
+    def _host_key_error(self, endpoint: str, pinned: str, offered: str) -> Exception:
+        prefix = "SSH " if self._label == "SSH" else self._label
+        if not (pinned and offered):
+            return self._bridge_error_cls(f"{prefix}主机密钥无法验证，已拒绝连接 {endpoint}")
+        # An auth error, so that the bridge does not try another route to the same server.
+        return self._auth_error_cls(f"{prefix}{ssh_known_hosts.refuse(endpoint, pinned, offered)}")
 
     @staticmethod
     async def _cleanup_failed_attempt(
@@ -437,8 +496,9 @@ class SshTunnelSession:
         open_relay_stream: RelayStreamOpener,
         *,
         timeout: float = SSH_CONNECT_TIMEOUT,
+        via: str = "",
     ) -> tuple[Any, _RelaySocketPump | None]:
-        return await self._connect_once(open_relay_stream=open_relay_stream, connect_timeout=timeout)
+        return await self._connect_once(open_relay_stream=open_relay_stream, connect_timeout=timeout, via=via)
 
     async def open_tunnel(
         self,

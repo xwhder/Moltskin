@@ -6074,6 +6074,12 @@
     "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", pilih versi utama yang sama atau lebih baru. Buat profil baru untuk menguji kernel lama.",
     "SSH 动态转发": "Penerusan Dinamis SSH",
     "SSH 私钥（可选 · 与密码二选一，加密保存在本地）": "Kunci Privat SSH (opsional · kata sandi atau kunci, terenkripsi lokal)",
+    "SSH 主机密钥已变更": "Kunci host SSH berubah",
+    "服务器的密钥与之前保存的不同，已拒绝连接。可能是服务器重装过，也可能有人在冒充它以获取你的密码。请先在服务器上或向服务商核对指纹。": "Kunci server berbeda dari yang tersimpan, sehingga koneksi ditolak. Server mungkin telah diinstal ulang, atau seseorang menyamar sebagai server untuk mendapatkan kata sandi Anda. Cocokkan dulu sidik jarinya di server atau dengan penyedia Anda.",
+    "已保存的指纹": "Sidik jari tersimpan",
+    "当前指纹": "Sidik jari saat ini",
+    "信任新密钥并重新检测": "Percayai kunci baru dan periksa lagi",
+    "主机密钥已再次变化或已处理，请重新检测代理": "Kunci host berubah lagi atau sudah ditangani. Periksa proxy lagi",
     "SSH 私钥（可选 · 与密码二选一）": "Kunci Privat SSH (opsional · kata sandi atau kunci)",
     "从文件导入私钥": "Impor File Kunci",
     "选择 SSH 私钥文件": "Pilih file kunci privat SSH",
@@ -7022,6 +7028,14 @@
     [
       "格式不正确的字段：${X}",
       "Format kolom tidak valid: ${1}"
+    ],
+    [
+      "SSH 主机密钥已变更，已拒绝连接 ${X}（已保存 ${X}，当前 ${X}）",
+      "Kunci host SSH berubah, koneksi ditolak: ${1} (tersimpan ${2}, saat ini ${3})"
+    ],
+    [
+      "前置 SSH 隧道主机密钥已变更，已拒绝连接 ${X}（已保存 ${X}，当前 ${X}）",
+      "Kunci host terowongan SSH perantara berubah, koneksi ditolak: ${1} (tersimpan ${2}, saat ini ${3})"
     ],
     [
       "连接上游代理失败：${X}",

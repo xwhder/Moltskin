@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from .. import db, proxy_settings
+from .. import db, proxy_settings, ssh_known_hosts
 from .google_geo import probe_google_geo
 from .intel import _enrich_with_local_geo, _parse_probe_response, _probe_urls_for_channel
 from .routing import _facade, _system_proxy_url
@@ -360,6 +360,7 @@ def probe_preproxy(
                 "locale": None,
                 "latency_ms": None,
                 "error": last_error or f"无法通过前置代理（{redacted}）访问外网",
+                "ssh_host_key_change": ssh_known_hosts.refusal_in(last_error),
             }
         if chan == "google":
             google_fn = _facade("probe_google_geo", probe_google_geo)

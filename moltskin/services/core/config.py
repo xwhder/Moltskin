@@ -6,6 +6,7 @@ import ipaddress
 import os
 from pathlib import Path, PureWindowsPath
 import stat
+import sys
 from typing import Literal, get_args
 from urllib.parse import urlsplit
 from zoneinfo import available_timezones
@@ -307,7 +308,7 @@ DEFAULTS = {
     "default_special_workspace": "social",
     "default_browser_profile_id": "",
     "auto_open_default_browser": False,
-    "background_resident": True,
+    "background_resident": sys.platform != "win32",
     "quit_on_last_window_close": True,
     "keep_background_windows_active": False,
     "ui_mode": "light",

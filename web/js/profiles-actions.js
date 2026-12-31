@@ -85,12 +85,16 @@ $("cards").addEventListener("contextmenu", handleProfileContextMenu);
 
 let _inlineProxyState = { profileId: "", group: "all", query: "" };
 
+function isProfileProxyLocked(p) {
+  return Boolean(p && (p.status === "running" || p.status === "starting" || p.status === "stopping" || state.busy.has(p.id)));
+}
+
 function _renderInlineProxyList() {
   const box = $("inlinePxList");
   if (!box) return;
   const p = state.profiles.find((x) => x.id === _inlineProxyState.profileId);
   if (!p) return;
-  const running = p.status === "running";
+  const running = isProfileProxyLocked(p);
   const curId = p.proxy?.id || "";
   const q = (_inlineProxyState.query || "").trim().toLowerCase();
   const grp = _inlineProxyState.group || "all";
@@ -136,7 +140,7 @@ function _renderInlineProxyList() {
 function openInlineProxySwitcher(anchor, profileId) {
   const p = state.profiles.find((x) => x.id === profileId);
   if (!p) return;
-  const running = p.status === "running";
+  const running = isProfileProxyLocked(p);
   _inlineProxyState = { profileId, group: "all", query: "" };
   const groupCounts = new Map();
   let ungrouped = 0;
@@ -358,7 +362,7 @@ function buildProfileMenuHtml(id, { contextMenu = false } = {}) {
       ? `<button data-cmd="live-view" data-id="${id}">${icon("expand")}内嵌实时操控（点击/输入/扫码）</button>`
       : `<button data-cmd="start-live" data-id="${id}" ${state.busy.has(id) ? "disabled" : ""}>${icon("expand")}后台静默打开并内嵌操控</button>`}
     <div class="sep"></div>
-    <button data-cmd="quick-proxy" data-id="${id}" ${running ? "disabled" : ""}>${icon("globe")}快速切换代理</button>
+    <button data-cmd="quick-proxy" data-id="${id}" ${isProfileProxyLocked(p) ? "disabled" : ""}>${icon("globe")}快速切换代理</button>
     <button data-cmd="quick-group" data-id="${id}">${icon("folder")}移动自定义分组</button>
     <button data-cmd="quick-tags" data-id="${id}">${icon("tag")}编辑自定义标签</button>
     ${MODULES.length ? `<button data-cmd="quick-module" data-id="${id}">${icon("layers")}设置所属模块</button>` : ""}

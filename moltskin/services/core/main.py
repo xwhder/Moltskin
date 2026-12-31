@@ -11,8 +11,10 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 from threading import Event, Thread
+from typing import Callable
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -113,6 +115,99 @@ from .security import (
 # ---------------------------------------------------------------------------
 
 
+_DAEMON_SHUTDOWN_HOOK: Callable[[], None] | None = None
+
+
+def register_daemon_shutdown_hook(hook: Callable[[], None] | None) -> None:
+    """Register Uvicorn Server's clean shutdown callback from ``open_panel._serve``."""
+    global _DAEMON_SHUTDOWN_HOOK
+    _DAEMON_SHUTDOWN_HOOK = hook
+
+
+def request_daemon_shutdown(delay_sec: float = 0.25) -> None:
+    """Trigger a clean Uvicorn shutdown after returning the current HTTP response."""
+    def _fire() -> None:
+        import time as _t
+
+        if delay_sec > 0:
+            _t.sleep(delay_sec)
+        hook = _DAEMON_SHUTDOWN_HOOK
+        if hook is not None:
+            try:
+                hook()
+                return
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            signal.raise_signal(signal.SIGINT)
+        except Exception:  # noqa: BLE001
+            pass
+
+    Thread(target=_fire, daemon=True).start()
+
+
+def _is_control_panel_open() -> bool:
+    for prof_name in ("manager-desktop", "manager-browser"):
+        prof = config.DATA_DIR / prof_name
+        if prof.is_dir() and launcher.chromium.chromium_owns_directory(prof):
+            return True
+    return False
+
+
+def _has_active_browser_sessions() -> bool:
+    with db.session() as conn:
+        active_sessions = conn.execute(
+            "SELECT COUNT(*) FROM sessions WHERE state IN ('starting', 'running', 'stopping')"
+        ).fetchone()[0]
+        if int(active_sessions or 0) > 0:
+            return True
+        active_profiles = conn.execute(
+            "SELECT COUNT(*) FROM profiles WHERE status IN ('starting', 'running', 'stopping')"
+        ).fetchone()[0]
+        return int(active_profiles or 0) > 0
+
+
+def _should_auto_exit_non_resident(*, panel_opened_once: bool) -> bool:
+    """Pure predicate for non-macOS desktop non-resident auto-exit (#384)."""
+    if not panel_opened_once:
+        return False
+    if _is_control_panel_open():
+        return False
+    if bool(db.get_setting("background_resident", sys.platform != "win32")):
+        return False
+    try:
+        job_state = str((updater.manager.current_info().get("job") or {}).get("state") or "")
+        if job_state in ("downloading", "verifying", "applying"):
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    launcher.reap_stale()
+    if _has_active_browser_sessions():
+        return False
+    return True
+
+
+def non_resident_watchdog_loop(stop_event: Event) -> None:
+    """Exit headless desktop daemon on Windows/Linux once panel & all browser windows close."""
+    panel_opened_once = False
+    idle_streaks = 0
+    while not stop_event.wait(5.0):
+        try:
+            if _is_control_panel_open():
+                panel_opened_once = True
+                idle_streaks = 0
+                continue
+            if _should_auto_exit_non_resident(panel_opened_once=panel_opened_once):
+                idle_streaks += 1
+                if idle_streaks >= 2:
+                    request_daemon_shutdown(delay_sec=0.1)
+                    return
+            else:
+                idle_streaks = 0
+        except Exception:  # noqa: BLE001 - background watchdog must never crash service
+            idle_streaks = 0
+
+
 def reap_loop(stop_event: Event) -> None:
     while not stop_event.wait(15):
         try:
@@ -179,6 +274,12 @@ async def lifespan(app: FastAPI):
     Thread(target=reap_loop, args=(stop_event,), daemon=True).start()
     if sys.platform == "darwin" and not os.environ.get("PYTEST_CURRENT_TEST"):
         Thread(target=macos_window_close_loop, args=(stop_event,), daemon=True).start()
+    elif (
+        sys.platform != "darwin"
+        and os.environ.get("MOLTSKIN_MANAGER_URL")
+        and not os.environ.get("PYTEST_CURRENT_TEST")
+    ):
+        Thread(target=non_resident_watchdog_loop, args=(stop_event,), daemon=True).start()
     scheduler.start(stop_event)
     memory_governor.start()
     port_file_written: Path | None = None
@@ -547,8 +648,12 @@ async def database_backup_handler(request: Request, exc: db.DatabaseBackupError)
 
 
 @app.post("/api/v1/system/prepare-quit")
-def prepare_system_quit():
-    return {"data": launcher.stop_all_active(actor="app-quit")}
+def prepare_system_quit(request: Request, shutdown: bool = False):
+    stopped = launcher.stop_all_active(actor="app-quit")
+    should_shutdown = shutdown or request.headers.get("x-moltskin-shutdown", "").strip() == "1"
+    if should_shutdown and not os.environ.get("PYTEST_CURRENT_TEST"):
+        request_daemon_shutdown(delay_sec=0.25)
+    return {"data": stopped}
 
 
 @app.get("/api/v1/system/update/status")

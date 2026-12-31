@@ -5,18 +5,40 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import select
 import socket
 import struct
 import threading
+import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from .. import cdp
+from .. import cdp, security
 
 if TYPE_CHECKING:
     from .manager import LiveViewportManager
 
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_WS_CONNECTIONS = 64
+WS_PING_INTERVAL_SEC = 30.0
+WS_IDLE_TIMEOUT_SEC = 75.0
+WS_SEND_TIMEOUT_SEC = 1.5
+
+
+def _wait_socket(sock: socket.socket, *, for_write: bool, timeout: float) -> bool:
+    fd = sock.fileno()
+    if fd < 0:
+        raise OSError("socket closed")
+    timeout = max(0.0, float(timeout))
+    if hasattr(select, "poll"):
+        poller = select.poll()
+        poller.register(fd, select.POLLOUT if for_write else select.POLLIN)
+        return bool(poller.poll(timeout * 1000.0))
+    if for_write:
+        _, ready, _ = select.select([], [sock], [], timeout)
+    else:
+        ready, _, _ = select.select([sock], [], [], timeout)
+    return bool(ready)
 
 
 def _normalize_url(raw: str) -> str:
@@ -36,10 +58,19 @@ class _ServerWebSocketConn:
 
     def __init__(self, conn: socket.socket) -> None:
         self._sock = conn
+        self._is_real_sock = isinstance(conn, socket.socket)
         self._sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if self._is_real_sock:
+            # Keep real TCP sockets non-blocking and enforce independent read/write
+            # deadlines via _wait_socket() so broadcaster sends never mutate the
+            # shared socket timeout while recv_text() is reading.
+            self._sock.setblocking(False)
         self._buf = bytearray()
         self._send_lock = threading.Lock()
         self._closed = False
+        now = time.monotonic()
+        self._last_rx = now
+        self._last_ping = now
 
     def close(self) -> None:
         if self._closed:
@@ -54,12 +85,33 @@ class _ServerWebSocketConn:
         except OSError:
             pass
 
-    def _read_exact(self, n: int) -> bytes:
+    def _read_exact(self, n: int, *, timeout: float | None = None) -> bytes:
+        deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
         while len(self._buf) < n:
-            chunk = self._sock.recv(max(16384, n - len(self._buf)))
+            if self._closed:
+                raise EOFError("client disconnected")
+            if self._is_real_sock:
+                try:
+                    chunk = self._sock.recv(max(16384, n - len(self._buf)))
+                except BlockingIOError:
+                    if deadline is None:
+                        _wait_socket(self._sock, for_write=False, timeout=1.0)
+                        continue
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("WebSocket recv timed out") from None
+                    _wait_socket(self._sock, for_write=False, timeout=min(remaining, 1.0))
+                    continue
+                except (ValueError, OSError):
+                    if self._closed:
+                        raise EOFError("client disconnected") from None
+                    raise
+            else:
+                chunk = self._sock.recv(max(16384, n - len(self._buf)))
             if not chunk:
                 raise EOFError("client disconnected")
             self._buf.extend(chunk)
+            self._last_rx = time.monotonic()
         out = bytes(self._buf[:n])
         del self._buf[:n]
         return out
@@ -67,19 +119,45 @@ class _ServerWebSocketConn:
     def recv_text(self) -> str | None:
         frag_buf: bytearray | None = None
         while not self._closed:
-            b0, b1 = self._read_exact(2)
+            now = time.monotonic()
+            idle_rem = WS_IDLE_TIMEOUT_SEC - (now - self._last_rx)
+            if idle_rem <= 0:
+                return None
+            if frag_buf is not None or self._buf:
+                stalled_rem = WS_PING_INTERVAL_SEC - (now - self._last_rx)
+                if stalled_rem <= 0:
+                    return None
+                header_wait = min(idle_rem, stalled_rem)
+            else:
+                ping_rem = WS_PING_INTERVAL_SEC - (now - self._last_ping)
+                if ping_rem <= 0:
+                    try:
+                        self._send_raw(0x9, b"")
+                    except OSError:
+                        return None
+                    self._last_ping = time.monotonic()
+                    continue
+                header_wait = min(idle_rem, ping_rem)
+            try:
+                b0, b1 = self._read_exact(2, timeout=header_wait)
+            except TimeoutError:
+                continue
+            now = time.monotonic()
+            self._last_rx = now
+            self._last_ping = now
+            body_timeout = max(0.05, min(WS_IDLE_TIMEOUT_SEC, WS_PING_INTERVAL_SEC))
             fin = bool(b0 & 0x80)
             opcode = b0 & 0x0F
             masked = bool(b1 & 0x80)
             length = b1 & 0x7F
             if length == 126:
-                (length,) = struct.unpack("!H", self._read_exact(2))
+                (length,) = struct.unpack("!H", self._read_exact(2, timeout=body_timeout))
             elif length == 127:
-                (length,) = struct.unpack("!Q", self._read_exact(8))
+                (length,) = struct.unpack("!Q", self._read_exact(8, timeout=body_timeout))
             if length > 4 * 1024 * 1024:
                 raise ValueError("WebSocket frame too large")
-            mask_key = self._read_exact(4) if masked else b""
-            payload = bytearray(self._read_exact(length)) if length else bytearray()
+            mask_key = self._read_exact(4, timeout=body_timeout) if masked else b""
+            payload = bytearray(self._read_exact(length, timeout=body_timeout)) if length else bytearray()
             if masked:
                 for i in range(length):
                     payload[i] ^= mask_key[i & 3]
@@ -118,18 +196,33 @@ class _ServerWebSocketConn:
         else:
             header.append(127)
             header.extend(struct.pack("!Q", n))
+        frame = bytes(header) + payload
         with self._send_lock:
             if self._closed:
                 return
-            prev_timeout = self._sock.gettimeout()
-            try:
-                self._sock.settimeout(1.5)
-                self._sock.sendall(bytes(header) + payload)
-            finally:
+            if not self._is_real_sock:
+                self._sock.sendall(frame)
+                return
+            view = memoryview(frame)
+            sent = 0
+            deadline = time.monotonic() + WS_SEND_TIMEOUT_SEC
+            while sent < len(view):
+                if self._closed:
+                    return
                 try:
-                    self._sock.settimeout(prev_timeout)
-                except OSError:
-                    pass
+                    n_sent = self._sock.send(view[sent:])
+                except BlockingIOError:
+                    remaining = deadline - time.monotonic()
+                    try:
+                        ready = remaining > 0 and _wait_socket(self._sock, for_write=True, timeout=remaining)
+                    except ValueError:
+                        raise OSError("socket closed") from None
+                    if not ready:
+                        raise TimeoutError("WebSocket send timed out") from None
+                    continue
+                if n_sent <= 0:
+                    raise OSError("WebSocket send returned 0 bytes")
+                sent += n_sent
 
     def send_json(self, data: dict[str, Any]) -> None:
         self._send_raw(0x1, json.dumps(data, ensure_ascii=False).encode("utf-8"))
@@ -150,6 +243,7 @@ class _LoopbackWsServer:
         self._sock.bind(("127.0.0.1", 0))
         self._sock.listen(32)
         self.port: int = self._sock.getsockname()[1]
+        self._conn_slots = threading.BoundedSemaphore(MAX_WS_CONNECTIONS)
         self._thread = threading.Thread(target=self._accept_loop, name="live-ws-srv", daemon=True)
         self._thread.start()
 
@@ -159,9 +253,34 @@ class _LoopbackWsServer:
                 conn, _addr = self._sock.accept()
             except OSError:
                 break
-            threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
+            if not self._conn_slots.acquire(blocking=False):
+                try:
+                    conn.settimeout(0.2)
+                    conn.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                    conn.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+                continue
+            try:
+                threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
+            except Exception:  # noqa: BLE001
+                self._conn_slots.release()
+                try:
+                    conn.close()
+                except OSError:
+                    pass
 
     def _handle_client(self, conn: socket.socket) -> None:
+        try:
+            self._serve_client(conn)
+        finally:
+            self._conn_slots.release()
+
+    def _serve_client(self, conn: socket.socket) -> None:
         conn.settimeout(8.0)
         buf = bytearray()
         try:
@@ -200,6 +319,11 @@ class _LoopbackWsServer:
             for line in lines[1:]:
                 k, _, v = line.partition(":")
                 headers[k.strip().lower()] = v.strip()
+            origin = headers.get("origin", "")
+            if origin and not security.is_allowed_origin(origin):
+                conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                conn.close()
+                return
             sec_key = headers.get("sec-websocket-key", "")
             if not sec_key:
                 conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
@@ -216,7 +340,6 @@ class _LoopbackWsServer:
                 f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
             )
             conn.sendall(resp.encode("latin-1"))
-            conn.settimeout(None)
         except Exception:
             try:
                 conn.close()

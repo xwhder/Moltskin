@@ -608,7 +608,7 @@ def get_settings(request: Request):
         for row in rows
         if row["key"] in _PUBLIC_SETTINGS_KEYS
     }
-    data.setdefault("background_resident", True)
+    data.setdefault("background_resident", sys.platform != "win32")
     data.setdefault("quit_on_last_window_close", True)
     data.setdefault("keep_background_windows_active", False)
     data.setdefault("direct_ip_probe_enabled", True)
@@ -1077,6 +1077,24 @@ def rotate_master_encryption_key():
     except ValueError as exc:
         raise HTTPException(409, detail={"code": "KEY_ROTATION_FAILED", "message": str(exc)}) from exc
     return {"data": result}
+
+
+class SshHostKeyTrustRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    endpoint: str = Field(min_length=1, max_length=600)
+    fingerprint: str = Field(min_length=1, max_length=80)
+
+
+@router.post("/api/v1/security/ssh-host-keys/trust")
+def trust_ssh_host_key(payload: SshHostKeyTrustRequest):
+    """Accept the changed host key of an SSH server after the user compared its fingerprint (admin-only)."""
+    from ..core import ssh_known_hosts
+
+    if not ssh_known_hosts.trust(payload.endpoint, payload.fingerprint):
+        raise HTTPException(
+            409, detail={"code": "SSH_HOST_KEY_STALE", "message": "主机密钥已再次变化或已处理，请重新检测代理"}
+        )
+    return {"data": payload.model_dump()}
 
 
 @router.post("/api/v1/security/reset-key")

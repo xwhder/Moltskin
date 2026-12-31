@@ -1,6 +1,6 @@
 {
   "name": "moltskin",
-  "version": "1.0.21",
+  "version": "1.0.22",
   "description": "Open-source anti-detect Chromium browser (10 C++ patches) with profile isolation, proxy bridge & Playwright/Puppeteer/Stagehand CDP integration for AI Agents",
   "license": "MIT",
   "type": "module",

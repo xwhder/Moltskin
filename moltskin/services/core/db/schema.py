@@ -85,6 +85,12 @@ CREATE TABLE IF NOT EXISTS proxies (
   updated_at      TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ssh_known_hosts (
+  endpoint   TEXT PRIMARY KEY,
+  host_key   TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS profiles (
   id               TEXT PRIMARY KEY,
   name             TEXT NOT NULL UNIQUE,

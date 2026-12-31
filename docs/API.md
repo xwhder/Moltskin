@@ -270,6 +270,29 @@ rows. An existing protocol, normalized host and port counts as a duplicate
 even if the incoming credentials differ. The stored credentials are preserved.
 An empty list or a batch over 500 records returns HTTP 422 before any writes.
 
+### SSH host keys
+
+The host key of an SSH proxy or SSH jump host is saved after the first successful login
+and must match from then on, like OpenSSH `known_hosts`. With a different key the
+connection is refused before any credential is sent, and `POST /proxies/{id}/check`,
+`POST /proxies/test` and `POST /proxies/preproxy/probe` return the reason:
+
+```json
+{"status":"failed","ssh_host_key_change":{"endpoint":"203.0.113.10:22","saved_fingerprint":"SHA256:…","fingerprint":"SHA256:…"}}
+```
+
+After comparing the new fingerprint with the server (`ssh-keygen -lf`), accept it with
+`POST /security/ssh-host-keys/trust` and `{"endpoint":"…","fingerprint":"SHA256:…"}`.
+This needs the admin scope and is blocked for external AI callers. It returns `409` unless
+the fingerprint belongs to the key that was refused last.
+
+- The first connection to a server is trusted without a prompt.
+- Each `host:port` has one key, whatever the route. A private address behind an SSH jump
+  host is filed per jump host (`host:port via jump:port`). A name that leads to several
+  machines with different host keys is not supported.
+- Restoring a backup also restores the saved host keys of that backup.
+- Without a panel database, the standalone launcher remembers a key only until it exits.
+
 ## Vault and table imports
 
 Send `POST /vault/import-csv` as multipart form data with a `file` part.

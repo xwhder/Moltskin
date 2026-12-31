@@ -16,7 +16,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.21"><img src="https://img.shields.io/badge/Release-v1.0.21-2563eb?style=flat-square" alt="Release v1.0.21"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.22"><img src="https://img.shields.io/badge/Release-v1.0.22-2563eb?style=flat-square" alt="Release v1.0.22"></a>
   <a href="https://github.com/yushui2022/Moltskin-Browser/releases"><img src="https://img.shields.io/github/downloads/yushui2022/Moltskin-Browser/total?style=flat-square&amp;label=Downloads&amp;color=brightgreen" alt="GitHub Downloads"></a>
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
   <img src="https://img.shields.io/badge/OS-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="OS">
@@ -31,7 +31,7 @@
   <a href="https://moltskin.org/en/"><strong>Website</strong></a> ·
   <a href="https://moltskin.org/en/tutorials/">Tutorials</a> ·
   <a href="#features">Features</a> ·
-  <a href="#downloads-v1021">Downloads</a> ·
+  <a href="#downloads-v1022">Downloads</a> ·
   <a href="#ai-agents-mcp--playwright">AI &amp; MCP</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="https://discord.gg/KaRR3RXVB">Discord</a> ·
@@ -47,7 +47,7 @@
 > **🤖 Using with Antigravity (`agy`), Claude Code, or Codex (Zero-GUI)?** Paste this prompt to your AI agent: *"Clone `https://github.com/yushui2022/Moltskin-Browser`, read [`docs/AI_QUICKSTART.md`](docs/AI_QUICKSTART.md) to install the prebuilt kernel & background daemon, and set up isolated browser profiles for my tasks."* — **AI Jump Links**: [AI Zero-GUI Quickstart & Posting Playbook](docs/AI_QUICKSTART.md) · [`SKILL.md`](skills/moltskin-browser/SKILL.md) · [`llms.txt`](llms.txt)
 
 <p align="center">
-  <img src="docs/screenshots/product-showcase.png" width="100%" alt="Moltskin v1.0.21 desktop console and multi-window AI control">
+  <img src="docs/screenshots/product-showcase.png" width="100%" alt="Moltskin v1.0.22 desktop console and multi-window AI control">
 </p>
 
 ## Features
@@ -61,16 +61,16 @@
 
 ---
 
-## Downloads (`v1.0.21`)
+## Downloads (`v1.0.22`)
 
 | Platform | Package | Direct Download | Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | Apple Silicon `.dmg` (`v1.0.21`) | [`Moltskin-1.0.21-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-arm64.dmg) | Developer ID signed & Apple-notarized (bundled Chromium `159.0.8154.113` `40/40`) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-arm64.dmg.sha256) |
+| **macOS (`arm64`)** | Apple Silicon `.dmg` (`v1.0.22`) | [`Moltskin-1.0.22-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-macOS-arm64.dmg) | Developer ID signed & Apple-notarized (bundled Chromium `159.0.8154.113` `42/42` + cross-OS fonts + CDP input stealth) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-macOS-arm64.dmg.sha256) |
 | **macOS (`x86_64`)** | Intel Mac `.dmg` (`v1.0.21`) | [`Moltskin-1.0.21-macOS-x86_64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-x86_64.dmg) | macOS 13+ Intel · Developer ID signed & Apple-notarized (bundled Chromium `159.0.8154.113` `40/40`) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-macOS-x86_64.dmg.sha256) |
-| **Windows (`x64`)** | Installer `.exe` (`v1.0.21`) | [`Moltskin-1.0.21-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-Setup-x64.exe) | Windows 10/11 Inno Setup (bundled Chromium `159.0.8154.113` `40/40` with frameless WCO titlebar) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/SHA256SUMS.txt) |
-| **Windows (`x64`)** | Portable `.zip` (`v1.0.21`) | [`Moltskin-1.0.21-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-Windows-x64.zip) | Extract to an ASCII path and run `Moltskin.exe` (Chromium `159.0.8154.113` `40/40`) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/SHA256SUMS.txt) |
-| **Linux (`x86_64`)** | Ubuntu / Debian `.deb` (`v1.0.21`) | [`Moltskin-1.0.21-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-Linux-x64.deb) | Self-contained Python 3.12 + Chromium `159.0.8154.113` (`38/38`) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/SHA256SUMS-linux.txt) |
-| **Linux (`x86_64`)** | Portable `.tar.gz` (`v1.0.21`) | [`Moltskin-1.0.21-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/Moltskin-1.0.21-Linux-x64.tar.gz) | Extract and run `./moltskin` (Chromium `159.0.8154.113` `38/38`) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.21/SHA256SUMS-linux.txt) |
+| **Windows (`x64`)** | Installer `.exe` (`v1.0.22`) | [`Moltskin-1.0.22-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-Setup-x64.exe) | Windows 10/11 Inno Setup (bundled Chromium `159.0.8154.113` `42/42` with frameless WCO titlebar, mediaDevices & CDP input stealth) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/SHA256SUMS.txt) |
+| **Windows (`x64`)** | Portable `.zip` (`v1.0.22`) | [`Moltskin-1.0.22-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-Windows-x64.zip) | Extract to an ASCII path and run `Moltskin.exe` (Chromium `159.0.8154.113` `42/42`) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/SHA256SUMS.txt) |
+| **Linux (`x86_64`)** | Ubuntu / Debian `.deb` (`v1.0.22`) | [`Moltskin-1.0.22-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-Linux-x64.deb) | Self-contained Python 3.12 + Chromium `159.0.8154.113` (`40/40` with cross-OS fonts, mediaDevices & CDP input stealth) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/SHA256SUMS-linux.txt) |
+| **Linux (`x86_64`)** | Portable `.tar.gz` (`v1.0.22`) | [`Moltskin-1.0.22-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/Moltskin-1.0.22-Linux-x64.tar.gz) | Extract and run `./moltskin` (Chromium `159.0.8154.113` `40/40`) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.22/SHA256SUMS-linux.txt) |
 
 > **Only want the underlying anti-detect Chromium kernel (no panel, no daemon)?** Download prebuilt standalone binaries for **macOS `arm64` / macOS `x64` / Windows `x64` / Linux `x64`** and pass `--moltskin-*` flags (or generate coherent flags with `moltskin kernel-args --os windows --seed 1000`) directly into Playwright, Puppeteer, DrissionPage, Go, or Rust — see **[Standalone Kernel Guide & CLI Flag Reference](docs/KERNEL_STANDALONE.md)**.
 

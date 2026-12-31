@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from moltskin._chromium import native as chromium_native
-from moltskin._platforms import current as host_platform
+from moltskin._platforms import current as host_platform, locks as platform_locks
 
 from . import config, db
 
@@ -499,6 +500,27 @@ def _download_kernel_archive(
     raise KernelError(f"Kernel download exceeded maximum redirects ({MAX_DOWNLOAD_REDIRECTS})")
 
 
+def _atomic_swap_directory(stage_dir: Path, target_dir: Path) -> None:
+    """Replace ``target_dir`` with ``stage_dir`` on the same filesystem with rollback on failure."""
+    parent = target_dir.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    backup_dir = parent / f".backup-{target_dir.name}-{os.getpid()}-{uuid.uuid4().hex[:12]}"
+    had_existing = target_dir.exists()
+    if had_existing:
+        os.replace(target_dir, backup_dir)
+    try:
+        os.replace(stage_dir, target_dir)
+    except BaseException:
+        if had_existing and backup_dir.exists() and not target_dir.exists():
+            try:
+                os.replace(backup_dir, target_dir)
+            except OSError:
+                pass
+        raise
+    if had_existing:
+        shutil.rmtree(backup_dir, ignore_errors=True)
+
+
 def _run_install_worker(
     version: str,
     url: str,
@@ -515,72 +537,79 @@ def _run_install_worker(
 
     parsed = urlparse(validated_url)
     filename = Path(parsed.path).name or f"moltskin-kernel-{version}.tar.gz"
+    kdir = kernels_dir()
+    kdir.mkdir(parents=True, exist_ok=True)
+    lock_path = kdir / f".install-{version}.lock"
+    stage_dir: Path | None = None
     try:
-        with tempfile.TemporaryDirectory(prefix=f"moltskin-kernel-{version}-") as tmp:
-            tmp_path = Path(tmp)
-            archive_path = tmp_path / filename
-            stage_dir = tmp_path / "stage"
-            stage_dir.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("a+b") as lock_fh, platform_locks.exclusive(lock_fh, blocking=True):
+            with tempfile.TemporaryDirectory(prefix=f"moltskin-kernel-{version}-") as tmp:
+                tmp_path = Path(tmp)
+                archive_path = tmp_path / filename
+                # Stage on the same filesystem as kernels_dir() so os.replace() stays atomic.
+                stage_dir = kdir / f".staging-{version}-{os.getpid()}-{uuid.uuid4().hex[:12]}"
+                stage_dir.mkdir(parents=True, exist_ok=True)
 
-            _set_task(version, state="downloading", progress_pct=0, downloaded_bytes=0, total_bytes=0, error="")
-            actual_sha = _download_kernel_archive(
-                version,
-                validated_url,
-                archive_path,
-                official_only=official_only,
-                on_progress=on_progress,
-            )
-
-            _set_task(version, state="verifying", progress_pct=99.0)
-            if on_progress is not None:
-                try:
-                    total_bytes = archive_path.stat().st_size if archive_path.is_file() else 0
-                    on_progress("verifying", total_bytes, total_bytes, 99.0)
-                except Exception:  # noqa: BLE001
-                    pass
-            if actual_sha != expected_sha256.lower():
-                raise KernelError(
-                    f"SHA-256 mismatch for {version}: expected {expected_sha256[:12]}..., got {actual_sha[:12]}..."
+                _set_task(version, state="downloading", progress_pct=0, downloaded_bytes=0, total_bytes=0, error="")
+                actual_sha = _download_kernel_archive(
+                    version,
+                    validated_url,
+                    archive_path,
+                    official_only=official_only,
+                    on_progress=on_progress,
                 )
 
-            _set_task(version, state="extracting", progress_pct=99.5)
-            if on_progress is not None:
+                _set_task(version, state="verifying", progress_pct=99.0)
+                if on_progress is not None:
+                    try:
+                        total_bytes = archive_path.stat().st_size if archive_path.is_file() else 0
+                        on_progress("verifying", total_bytes, total_bytes, 99.0)
+                    except Exception:  # noqa: BLE001
+                        pass
+                if actual_sha != expected_sha256.lower():
+                    raise KernelError(
+                        f"SHA-256 mismatch for {version}: expected {expected_sha256[:12]}..., got {actual_sha[:12]}..."
+                    )
+
+                _set_task(version, state="extracting", progress_pct=99.5)
+                if on_progress is not None:
+                    try:
+                        total_bytes = archive_path.stat().st_size if archive_path.is_file() else 0
+                        on_progress("extracting", total_bytes, total_bytes, 99.5)
+                    except Exception:  # noqa: BLE001
+                        pass
+                extract_kernel_archive(archive_path, stage_dir)
+
+                binary = _find_extracted_binary(stage_dir)
+                if binary is None:
+                    raise KernelError("Extracted archive did not contain a Moltskin Chromium executable")
+
+                _, probed_ver, caps = chromium_native.probe_capabilities(binary)
+                if probed_ver != version:
+                    raise KernelError(f"Kernel binary version mismatch: expected {version}, probed {probed_ver}")
+                if chromium_native.CAPABILITY not in caps:
+                    raise KernelError("Extracted Chromium binary is missing Moltskin patches")
+
+                target_dir = kdir / version
+                _atomic_swap_directory(stage_dir, target_dir)
+                stage_dir = None
+
                 try:
-                    total_bytes = archive_path.stat().st_size if archive_path.is_file() else 0
-                    on_progress("extracting", total_bytes, total_bytes, 99.5)
+                    db.log("kernel.install", version, {"sha256": actual_sha, "capabilities": len(caps)})
                 except Exception:  # noqa: BLE001
                     pass
-            extract_kernel_archive(archive_path, stage_dir)
-
-            binary = _find_extracted_binary(stage_dir)
-            if binary is None:
-                raise KernelError("Extracted archive did not contain a Moltskin Chromium executable")
-
-            _, probed_ver, caps = chromium_native.probe_capabilities(binary)
-            if probed_ver != version:
-                raise KernelError(f"Kernel binary version mismatch: expected {version}, probed {probed_ver}")
-            if chromium_native.CAPABILITY not in caps:
-                raise KernelError("Extracted Chromium binary is missing Moltskin patches")
-
-            target_dir = kernels_dir() / version
-            target_dir.parent.mkdir(parents=True, exist_ok=True)
-            if target_dir.exists():
-                shutil.rmtree(target_dir)
-            shutil.move(str(stage_dir), str(target_dir))
-
-            try:
-                db.log("kernel.install", version, {"sha256": actual_sha, "capabilities": len(caps)})
-            except Exception:  # noqa: BLE001
-                pass
-            _set_task(version, state="installed", progress_pct=100.0, error="")
-            if on_progress is not None:
-                try:
-                    total_bytes = archive_path.stat().st_size if archive_path.is_file() else 0
-                    on_progress("installed", total_bytes, total_bytes, 100.0)
-                except Exception:  # noqa: BLE001
-                    pass
+                _set_task(version, state="installed", progress_pct=100.0, error="")
+                if on_progress is not None:
+                    try:
+                        total_bytes = archive_path.stat().st_size if archive_path.is_file() else 0
+                        on_progress("installed", total_bytes, total_bytes, 100.0)
+                    except Exception:  # noqa: BLE001
+                        pass
     except (KernelError, httpx.HTTPError, OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as exc:
         _set_task(version, state="failed", error=str(exc))
+    finally:
+        if stage_dir is not None and stage_dir.exists():
+            shutil.rmtree(stage_dir, ignore_errors=True)
 
 
 def start_install(

@@ -713,7 +713,7 @@ if ($("sCheckSystemProxyBtn")) {
     btn.textContent = "检测中…";
     try {
       const inputUrl = $("sProxyRelayUrl") ? $("sProxyRelayUrl").value.trim() : "";
-      const res = await api("/proxies/preproxy/probe", {
+      const res = await checkProxyApi("/proxies/preproxy/probe", {
         method: "POST",
         body: JSON.stringify({ relay_url: inputUrl || null }),
       });

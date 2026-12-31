@@ -289,14 +289,15 @@ def test_quick_proxy_modal_parses_curl_and_updates_row_in_panel(builtin_plugins,
         page.locator("#quickProxyMask button.x").click()
 
         # Closed-loop inline module assignment in table row
-        expect(row.locator(".group-cell-pill")).to_have_text("未选择")
-        row.locator(".group-cell").click()
+        module_cell = row.locator('.group-cell[data-action="quick-module"]')
+        expect(module_cell.locator(".group-cell-pill")).to_have_text("未选择")
+        module_cell.click()
         mod_dialog = page.get_by_role("dialog", name="设置所属模块（可多选）")
         expect(mod_dialog).to_be_visible()
         mod_dialog.get_by_label("跨境电商").check()
         mod_dialog.get_by_role("button", name="确定").click()
         expect(mod_dialog).not_to_be_visible()
-        expect(row.locator(".group-cell-pill")).to_contain_text("跨境电商")
+        expect(module_cell.locator(".group-cell-pill")).to_contain_text("跨境电商")
 
         browser.close()
 

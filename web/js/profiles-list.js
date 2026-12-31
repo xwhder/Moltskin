@@ -482,7 +482,7 @@ function rowHtml(p, index) {
     </td>` : ""}
     ${c.proxy ? `<td>
       <div class="ip-cell">
-        <div class="ip-cell-trigger" data-action="inline-proxy-pop" data-id="${p.id}" data-seq="${profileSeq(p.id)}" role="button" tabindex="0" title="${p.status === "running" ? "窗口运行中，关闭后可切换代理" : "点击快速切换代理（或点右侧铅笔自定义/粘贴代理）"}">
+        <div class="ip-cell-trigger" data-action="inline-proxy-pop" data-id="${p.id}" data-seq="${profileSeq(p.id)}" role="button" tabindex="0" title="${(p.status === "running" || p.status === "starting" || p.status === "stopping" || state.busy.has(p.id)) ? "窗口运行中，关闭后可切换代理" : "点击快速切换代理（或点右侧铅笔自定义/粘贴代理）"}">
           ${proxy.badgeHtml || `<span class="badge">${proxy.flag || icon("globe")}</span>`}
           <div class="stack">
             ${proxy.directIp

@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 import psutil
 
-from . import proxy_settings
+from . import proxy_settings, ssh_known_hosts
 from .ssh_tunnel import SSH_IO_ERRORS, SshTunnelSession, wrap_stream_with_tls
 
 BUFFER_SIZE = 64 * 1024
@@ -795,13 +795,21 @@ class ProxyBridge:
                 return await self._open_via_relay_stream(relay_cfg, h, p, timeout=CONNECT_TIMEOUT)
             return _opener
 
+        via = ""
+        if (
+            relay is not None
+            and relay.get("protocol") == "ssh"
+            and proxy_settings.is_local_or_non_global_host(target_host)
+        ):
+            via = ssh_known_hosts.endpoint(str(relay["host"]), int(relay["port"]))
+
         if self._relay_mode == "always":
             if relay is None:
                 raise ProxyBridgeError(
                     "已配置始终经前置代理中转，但当前未解析到可用的前置代理（已拒绝静默直连）"
                 )
             res = await self._ssh_session.connect_via_relay(
-                _make_relay_opener(relay), timeout=CONNECT_TIMEOUT
+                _make_relay_opener(relay), timeout=CONNECT_TIMEOUT, via=via
             )
             self.used_relay = True
             return res
@@ -814,7 +822,7 @@ class ProxyBridge:
             if prefer_relay:
                 try:
                     res = await self._ssh_session.connect_via_relay(
-                        _make_relay_opener(relay), timeout=CONNECT_TIMEOUT
+                        _make_relay_opener(relay), timeout=CONNECT_TIMEOUT, via=via
                     )
                     self.used_relay = True
                     return res
@@ -831,7 +839,7 @@ class ProxyBridge:
                 )
             except _DirectUpstreamConnectError:
                 res = await self._ssh_session.connect_via_relay(
-                    _make_relay_opener(relay), timeout=CONNECT_TIMEOUT
+                    _make_relay_opener(relay), timeout=CONNECT_TIMEOUT, via=via
                 )
                 self._prefer_relay_until = time.monotonic() + _BRIDGE_PREFER_RELAY_TTL
                 proxy_settings.mark_relay_hint(target_host, target_port)

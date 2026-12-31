@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import sys
 
 from .. import config
 from .connection import session
@@ -700,6 +701,26 @@ def _migrate_widevine_default_off(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_windows_non_resident_default(conn: sqlite3.Connection) -> None:
+    """Default Windows installs (which lack a system tray icon) to non-resident unless explicitly toggled (#384)."""
+    if sys.platform != "win32":
+        return
+    marker_key = "_migrated_win_bg_resident_v1"
+    if conn.execute("SELECT 1 FROM settings WHERE key = ?", (marker_key,)).fetchone():
+        return
+    explicit_flag = config.DATA_DIR / "background_resident"
+    if not explicit_flag.is_file():
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES ('background_resident', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(False),),
+        )
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (marker_key, json.dumps(True)),
+    )
+
 
 def init_db() -> None:
     config.ensure_dirs()
@@ -737,6 +758,7 @@ def init_db() -> None:
                     "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
                     (key, json.dumps(value)),
                 )
+            _migrate_windows_non_resident_default(conn)
             ensure_default_groups(conn)
             ensure_default_social_profiles(conn)
             ensure_profile_modules(conn)

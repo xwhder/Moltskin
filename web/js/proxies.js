@@ -452,7 +452,7 @@ $("proxyForm").addEventListener("submit", async (e) => {
     await refreshProxies();
     try {
       const ch = typeof activeProxyCheckChannel === "function" ? activeProxyCheckChannel() : "ipinfo";
-      const r = await api(`/proxies/${created.id}/check?channel=${encodeURIComponent(ch)}`, { method: "POST" });
+      const r = await checkProxyApi(`/proxies/${created.id}/check?channel=${encodeURIComponent(ch)}`, { method: "POST" });
       const dupNote = exitIpUsageToastNote(r?.exit_ip_usage);
       const gNote = r?.google_label ? ` · ${r.google_label}` : "";
       toast(r.status === "ok" || r.status === "slow" ? `可用：${r.exit_ip} (${r.latency_ms}ms)${gNote}${dupNote}` : `不可用：${r.error || r.status}`, r.status !== "ok" && r.status !== "slow");
@@ -550,7 +550,7 @@ $("proxyRows").addEventListener("click", async (e) => {
     check.disabled = true; check.textContent = "检测中…";
     try {
       const ch = typeof activeProxyCheckChannel === "function" ? activeProxyCheckChannel() : "ipinfo";
-      const r = await api(`/proxies/${check.dataset.check}/check?channel=${encodeURIComponent(ch)}`, { method: "POST" });
+      const r = await checkProxyApi(`/proxies/${check.dataset.check}/check?channel=${encodeURIComponent(ch)}`, { method: "POST" });
       const dupNote = exitIpUsageToastNote(r?.exit_ip_usage);
       const gNote = r?.google_label ? ` · ${r.google_label}` : "";
       const isOk = r.status === "ok" || r.status === "slow";

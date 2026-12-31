@@ -110,6 +110,80 @@ def _chrome_timestamp_now() -> str:
     return str(unix_us + 11_644_473_600_000_000)
 
 
+def _is_managed_node(node: Any) -> bool:
+    return isinstance(node, dict) and (node.get("meta_info") or {}).get("moltskin_managed") == "1"
+
+
+def _managed_folder_guid(folder_name: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"moltskin-folder:{folder_name}"))
+
+
+def _demote_managed_folder(folder: dict[str, Any], children: list[dict[str, Any]], ts: str) -> dict[str, Any]:
+    demoted = dict(folder)
+    raw_meta = demoted.get("meta_info")
+    meta = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+    meta.pop("moltskin_managed", None)
+    if meta:
+        demoted["meta_info"] = meta
+    else:
+        demoted.pop("meta_info", None)
+    demoted["children"] = children
+    demoted["date_modified"] = ts
+    return demoted
+
+
+def _extract_personal_subtree(
+    raw_children: Any, ts: str, seen_guids: set[str], active_folder_by_guid: dict[str, str]
+) -> tuple[list[dict[str, Any]], bool]:
+    """Recursively retain unmanaged descendants and demote revoked managed folders that hold personal entries."""
+    if not isinstance(raw_children, list):
+        return [], False
+    kept: list[dict[str, Any]] = []
+    saw_managed = False
+    for item in raw_children:
+        if not isinstance(item, dict):
+            continue
+        if _is_managed_node(item):
+            saw_managed = True
+            if item.get("type") == "folder":
+                sub_kept, _ = _extract_personal_subtree(item.get("children"), ts, seen_guids, active_folder_by_guid)
+                if sub_kept:
+                    guid = str(item.get("guid") or "")
+                    if guid:
+                        if guid in seen_guids:
+                            kept.extend(sub_kept)
+                            continue
+                        seen_guids.add(guid)
+                    kept.append(_demote_managed_folder(item, sub_kept, ts))
+            continue
+
+        guid = str(item.get("guid") or "")
+        if item.get("type") == "folder" and guid in active_folder_by_guid:
+            # A demoted folder moved below the bar is now independent of the
+            # restored top-level folder. Only the latter keeps the managed GUID.
+            guid = str(uuid.uuid4())
+            item = dict(item, guid=guid)
+        if guid:
+            if guid in seen_guids:
+                continue
+            seen_guids.add(guid)
+        if item.get("type") == "folder" and isinstance(item.get("children"), list):
+            sub_kept, sub_managed = _extract_personal_subtree(item["children"], ts, seen_guids, active_folder_by_guid)
+            saw_managed = saw_managed or sub_managed
+            item = dict(item, children=sub_kept)
+        kept.append(item)
+    return kept, saw_managed
+
+
+def _write_json_atomic(target: Path, payload: dict[str, Any], *, indent: int | None = None) -> None:
+    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=indent), encoding="utf-8")
+        tmp.replace(target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def sync_bookmarks_to_chromium_profile(profile_dir: str | Path, bookmarks: list[dict[str, Any]]) -> int:
     """Non-destructively sync managed bookmarks into `<profile_dir>/Default/Bookmarks`.
 
@@ -171,14 +245,68 @@ def sync_bookmarks_to_chromium_profile(profile_dir: str | Path, bookmarks: list[
     bar = data["roots"].setdefault("bookmark_bar", {"children": [], "id": "1", "name": "书签栏", "type": "folder"})
     existing_children = bar.get("children") if isinstance(bar.get("children"), list) else []
 
-    # Retain user-created bookmarks (those without moltskin_managed marker)
-    user_children = [
-        child
-        for child in existing_children
-        if not (isinstance(child, dict) and (child.get("meta_info") or {}).get("moltskin_managed") == "1")
-    ]
+    ts = _chrome_timestamp_now()
+    active_folder_names: set[str] = set()
+    active_folder_by_guid: dict[str, str] = {}
+    for bm in bookmarks:
+        fn = str(bm.get("folder") or "").strip()
+        if fn and fn not in active_folder_names:
+            active_folder_names.add(fn)
+            active_folder_by_guid[_managed_folder_guid(fn)] = fn
 
-    if not bookmarks and len(user_children) == len(existing_children):
+    seen_guids: set[str] = set(active_folder_by_guid.keys())
+    user_children: list[dict[str, Any]] = []
+    preserved_by_folder: dict[str, list[dict[str, Any]]] = {}
+    existing_managed_folders: dict[str, dict[str, Any]] = {}
+    had_managed = False
+
+    for child in existing_children:
+        if not isinstance(child, dict):
+            continue
+        child_guid = str(child.get("guid") or "")
+        child_is_folder = child.get("type") == "folder"
+        if _is_managed_node(child):
+            had_managed = True
+            if not child_is_folder:
+                continue
+            personal_items, _ = _extract_personal_subtree(child.get("children"), ts, seen_guids, active_folder_by_guid)
+            matched_folder = active_folder_by_guid.get(child_guid)
+            if matched_folder is None:
+                raw_name = str(child.get("name") or "").strip()
+                if raw_name in active_folder_names:
+                    matched_folder = raw_name
+            if matched_folder is not None:
+                existing_managed_folders.setdefault(matched_folder, child)
+                if personal_items:
+                    preserved_by_folder.setdefault(matched_folder, []).extend(personal_items)
+            elif personal_items:
+                if child_guid:
+                    if child_guid in seen_guids:
+                        user_children.extend(personal_items)
+                        continue
+                    seen_guids.add(child_guid)
+                user_children.append(_demote_managed_folder(child, personal_items, ts))
+            continue
+
+        if child_is_folder and child_guid in active_folder_by_guid:
+            matched_folder = active_folder_by_guid[child_guid]
+            personal_items, _ = _extract_personal_subtree(child.get("children"), ts, seen_guids, active_folder_by_guid)
+            existing_managed_folders.setdefault(matched_folder, child)
+            if personal_items:
+                preserved_by_folder.setdefault(matched_folder, []).extend(personal_items)
+            continue
+
+        if child_guid:
+            if child_guid in seen_guids:
+                continue
+            seen_guids.add(child_guid)
+        if child_is_folder and isinstance(child.get("children"), list):
+            sub_kept, sub_managed = _extract_personal_subtree(child["children"], ts, seen_guids, active_folder_by_guid)
+            had_managed = had_managed or sub_managed
+            child = dict(child, children=sub_kept)
+        user_children.append(child)
+
+    if not bookmarks and not had_managed:
         return 0
 
     # Find highest numeric bookmark ID across all roots so new IDs never collide
@@ -195,13 +323,28 @@ def sync_bookmarks_to_chromium_profile(profile_dir: str | Path, bookmarks: list[
     for root_node in data["roots"].values():
         _scan_ids(root_node)
 
-    ts = _chrome_timestamp_now()
+    used_ids: set[str] = {"1", "2", "3"}
+    def _collect_ids(nodes: list[dict[str, Any]]) -> None:
+        for n in nodes:
+            rid = str(n.get("id") or "")
+            if rid:
+                used_ids.add(rid)
+            if isinstance(n.get("children"), list):
+                _collect_ids(n["children"])
+
+    _collect_ids(user_children)
+    for items in preserved_by_folder.values():
+        _collect_ids(items)
+
     managed_nodes: list[dict[str, Any]] = []
     folders: dict[str, dict[str, Any]] = {}
 
     for bm in bookmarks:
-        max_id += 1
         bm_guid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"moltskin-bm:{bm['id']}"))
+        if bm_guid in seen_guids:
+            continue
+        seen_guids.add(bm_guid)
+        max_id += 1
         leaf = {
             "date_added": ts,
             "date_last_used": "0",
@@ -216,14 +359,22 @@ def sync_bookmarks_to_chromium_profile(profile_dir: str | Path, bookmarks: list[
         if folder_name:
             folder_node = folders.get(folder_name)
             if folder_node is None:
-                max_id += 1
+                prev_folder = existing_managed_folders.get(folder_name)
+                prev_id = str((prev_folder or {}).get("id") or "")
+                if prev_id.isdigit() and prev_id not in used_ids:
+                    folder_id = prev_id
+                else:
+                    max_id += 1
+                    folder_id = str(max_id)
+                used_ids.add(folder_id)
+                prev_added = str((prev_folder or {}).get("date_added") or "") or ts
                 folder_node = {
                     "children": [],
-                    "date_added": ts,
+                    "date_added": prev_added,
                     "date_last_used": "0",
                     "date_modified": ts,
-                    "guid": str(uuid.uuid5(uuid.NAMESPACE_URL, f"moltskin-folder:{folder_name}")),
-                    "id": str(max_id),
+                    "guid": _managed_folder_guid(folder_name),
+                    "id": folder_id,
                     "meta_info": {"moltskin_managed": "1"},
                     "name": folder_name,
                     "type": "folder",
@@ -234,11 +385,16 @@ def sync_bookmarks_to_chromium_profile(profile_dir: str | Path, bookmarks: list[
         else:
             managed_nodes.append(leaf)
 
+    for folder_name, folder_node in folders.items():
+        preserved = preserved_by_folder.get(folder_name)
+        if preserved:
+            folder_node["children"].extend(preserved)
+
     bar["children"] = managed_nodes + user_children
     bar["date_modified"] = ts
     # Remove checksum so Chromium recalculates it cleanly on startup
     data.pop("checksum", None)
-    bm_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomic(bm_path, data, indent=2)
 
     # Show the bookmark bar automatically when managed bookmarks are present
     if bookmarks:
@@ -253,7 +409,7 @@ def sync_bookmarks_to_chromium_profile(profile_dir: str | Path, bookmarks: list[
             bm_bar_pref = prefs.setdefault("bookmark_bar", {})
             if isinstance(bm_bar_pref, dict):
                 bm_bar_pref["show_on_all_tabs"] = True
-            prefs_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
+            _write_json_atomic(prefs_path, prefs)
 
     return len(bookmarks)
 

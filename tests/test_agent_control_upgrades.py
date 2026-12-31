@@ -444,7 +444,7 @@ def test_live_chromium_spa_ring_buffer_contenteditable_and_key_chords(api):
     import threading
 
     all_tools = [t.name for t in mcp_server.mcp._tool_manager.list_tools()]
-    assert len(all_tools) == 74
+    assert len(all_tools) == 75
     assert len(mcp_server._MCP_CORE_TOOLSET) >= 30 and mcp_server._MCP_CORE_TOOLSET.issubset(set(all_tools))
 
     html = b"""<!doctype html><html><head><meta charset="utf-8"><title>Agent Upgrade Smoke</title>

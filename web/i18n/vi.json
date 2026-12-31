@@ -6074,6 +6074,12 @@
     "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", vui lòng chọn cùng phiên bản chính hoặc cao hơn. Khi thử nghiệm nhân cũ, hãy tạo hồ sơ mới.",
     "SSH 动态转发": "Chuyển tiếp động SSH",
     "SSH 私钥（可选 · 与密码二选一，加密保存在本地）": "Khóa riêng SSH (tùy chọn · mật khẩu hoặc khóa, mã hóa cục bộ)",
+    "SSH 主机密钥已变更": "Khóa máy chủ SSH đã thay đổi",
+    "服务器的密钥与之前保存的不同，已拒绝连接。可能是服务器重装过，也可能有人在冒充它以获取你的密码。请先在服务器上或向服务商核对指纹。": "Khóa của máy chủ khác với khóa đã lưu nên kết nối bị từ chối. Có thể máy chủ đã được cài lại, hoặc ai đó đang mạo danh nó để lấy mật khẩu của bạn. Trước tiên hãy đối chiếu dấu vân tay trên máy chủ hoặc với nhà cung cấp.",
+    "已保存的指纹": "Dấu vân tay đã lưu",
+    "当前指纹": "Dấu vân tay hiện tại",
+    "信任新密钥并重新检测": "Tin cậy khóa mới và kiểm tra lại",
+    "主机密钥已再次变化或已处理，请重新检测代理": "Khóa máy chủ lại thay đổi hoặc đã được xử lý. Hãy kiểm tra lại proxy",
     "SSH 私钥（可选 · 与密码二选一）": "Khóa riêng SSH (tùy chọn · mật khẩu hoặc khóa)",
     "从文件导入私钥": "Nhập tệp khóa",
     "选择 SSH 私钥文件": "Chọn tệp khóa riêng SSH",
@@ -7022,6 +7028,14 @@
     [
       "格式不正确的字段：${X}",
       "Trường sai định dạng: ${1}"
+    ],
+    [
+      "SSH 主机密钥已变更，已拒绝连接 ${X}（已保存 ${X}，当前 ${X}）",
+      "Khóa máy chủ SSH đã thay đổi, từ chối kết nối: ${1} (đã lưu ${2}, hiện tại ${3})"
+    ],
+    [
+      "前置 SSH 隧道主机密钥已变更，已拒绝连接 ${X}（已保存 ${X}，当前 ${X}）",
+      "Khóa máy chủ của đường hầm SSH phía trước đã thay đổi, từ chối kết nối: ${1} (đã lưu ${2}, hiện tại ${3})"
     ],
     [
       "连接上游代理失败：${X}",

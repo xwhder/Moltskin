@@ -199,13 +199,21 @@ def test_chromium_patches_0008_and_0010_include_issue_363_fixes():
 
 
 def _resolve_native_chromium() -> Path | None:
-    for env_key in ("MOLTSKIN_CHROMIUM_PATH", "MOLTSKIN_BROWSER_BIN", "MOLTSKIN_CHROMIUM_BIN"):
-        val = os.getenv(env_key, "").strip()
-        if val and Path(val).is_file():
-            return Path(val)
     from chromium.native import default_binary
+    from moltskin._platforms import current as host_platform
 
-    found = default_binary()
+    for env_key in (
+        "MOLTSKIN_CHROMIUM_BINARY",
+        "MOLTSKIN_CHROMIUM_PATH",
+        "MOLTSKIN_BROWSER_BIN",
+        "MOLTSKIN_CHROMIUM_BIN",
+    ):
+        val = os.getenv(env_key, "").strip()
+        if val:
+            resolved = host_platform.resolve_chromium_binary(Path(val).expanduser())
+            if resolved.is_file():
+                return resolved
+    found = host_platform.resolve_chromium_binary(default_binary())
     return found if found and found.is_file() else None
 
 

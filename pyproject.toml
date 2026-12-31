@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "moltskin"
-version = "1.0.21"
+version = "1.0.22"
 description = "Open-source anti-detect Chromium browser (10 C++ patches) with profile isolation, proxy bridge, CDP/Playwright SDK & MCP server for AI Agents"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = "MIT"

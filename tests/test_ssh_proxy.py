@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -18,7 +19,7 @@ import httpx
 import pytest
 
 from moltskin import standalone
-from moltskin.services.core import db, main, proxy_bridge, proxy_checker, proxy_parser, secret_store
+from moltskin.services.core import db, main, proxy_bridge, proxy_checker, proxy_parser, secret_store, ssh_known_hosts
 from moltskin.services.core.db import migrations
 from moltskin.services.core.security import get_token
 from moltskin.services.core.ssh_tunnel import validate_ssh_private_key
@@ -41,6 +42,8 @@ class _LoopbackSshServer:
         expected_password: str | None = "tunnelpass",
         authorized_pubkeys: list[str] | None = None,
         allow_forwarding: bool = True,
+        host_keys: list[asyncssh.SSHKey] | None = None,
+        port: int = 0,
     ) -> None:
         self.expected_user = expected_user
         self.expected_password = expected_password
@@ -50,9 +53,10 @@ class _LoopbackSshServer:
             else None
         )
         self.allow_forwarding = allow_forwarding
-        self.host_key = asyncssh.generate_private_key("ssh-ed25519")
-        self.port = 0
+        self.host_keys = host_keys or [asyncssh.generate_private_key("ssh-ed25519")]
+        self.port = port
         self.connection_count = 0
+        self.passwords_received = 0
         self.auth_methods: list[str] = []
         self.forwarded_targets: list[tuple[str, int]] = []
         self._active_conns: list[asyncssh.SSHServerConnection] = []
@@ -80,6 +84,7 @@ class _LoopbackSshServer:
                 return outer.expected_password is not None
 
             def validate_password(self, username: str, password: str) -> bool:
+                outer.passwords_received += 1
                 ok = username == outer.expected_user and password == outer.expected_password
                 if ok:
                     outer.auth_methods.append("password")
@@ -116,8 +121,9 @@ class _LoopbackSshServer:
                     asyncssh.create_server(
                         _Handler,
                         "127.0.0.1",
-                        0,
-                        server_host_keys=[self.host_key],
+                        self.port,
+                        server_host_keys=self.host_keys,
+                        reuse_address=os.name == "posix",
                     )
                 )
                 self._server = srv
@@ -1371,3 +1377,252 @@ def test_socks5_tls_over_ssh_tunnel_real_tls_handshake(tmp_path: Path, monkeypat
         ssh_jump.close()
         probe_srv.shutdown()
         probe_srv.server_close()
+
+
+def _host_key_line(key: asyncssh.SSHKey) -> str:
+    return " ".join(key.export_public_key("openssh").decode("ascii").split()[:2])
+
+
+def _pins() -> dict[str, str]:
+    with db.session() as conn:
+        return {r["endpoint"]: r["host_key"] for r in conn.execute("SELECT endpoint, host_key FROM ssh_known_hosts")}
+
+
+def _bridge_status(bridge: proxy_bridge.ProxyBridge, url: str) -> int:
+    with httpx.Client(proxy=bridge.url, timeout=15.0, trust_env=False) as client:
+        return client.get(url).status_code
+
+
+@pytest.fixture
+def ssh_servers():
+    """Start loopback SSH servers; ``replace`` puts one with another host key on the same port."""
+    running: list[_LoopbackSshServer] = []
+
+    def start(**kwargs) -> _LoopbackSshServer:
+        server = _LoopbackSshServer(**kwargs).start()
+        running.append(server)
+        return server
+
+    def replace(server: _LoopbackSshServer, **kwargs) -> _LoopbackSshServer:
+        server.drop_active_connections()
+        server.close()
+        return start(port=server.port, **kwargs)
+
+    start.replace = replace
+    yield start
+    for server in running:
+        server.close()
+
+
+@pytest.fixture
+def probe_url():
+    server, url = _start_probe_http_server({"ip": "203.0.113.77", "country": "JP", "timezone": "Asia/Tokyo"})
+    yield url
+    server.shutdown()
+    server.server_close()
+
+
+def _ssh_node(server: _LoopbackSshServer) -> dict:
+    return {
+        "protocol": "ssh",
+        "host": "127.0.0.1",
+        "port": server.port,
+        "username": server.expected_user,
+        "password": server.expected_password,
+    }
+
+
+def test_changed_ssh_host_key_is_refused_until_the_user_accepts_it(api_client, monkeypatch, ssh_servers, probe_url):
+    monkeypatch.setattr(proxy_checker, "_probe_urls_for_channel", lambda channel=None: [probe_url])
+    monkeypatch.setattr(proxy_checker, "_system_proxy_url", lambda: None)
+    server = ssh_servers()
+    endpoint = f"127.0.0.1:{server.port}"
+    created = api_client.post("/api/v1/proxies", json={"name": "vps", **_ssh_node(server)}).json()["data"]
+    check = f"/api/v1/proxies/{created['id']}/check"
+    trust = "/api/v1/security/ssh-host-keys/trust"
+
+    first = api_client.post(check).json()["data"]
+    assert first["status"] in ("ok", "slow") and "ssh_host_key_change" not in first
+    assert _pins() == {endpoint: _host_key_line(server.host_keys[0])}
+
+    impostor = ssh_servers.replace(server)
+    refused = api_client.post(check).json()["data"]
+    change = refused["ssh_host_key_change"]
+    assert refused["status"] == "failed" and "主机密钥已变更" in refused["error"]
+    assert change == {
+        "endpoint": endpoint,
+        "saved_fingerprint": server.host_keys[0].get_fingerprint(),
+        "fingerprint": impostor.host_keys[0].get_fingerprint(),
+    }
+    relay_url = f"ssh://{impostor.expected_user}:{impostor.expected_password}@{endpoint}"
+    for path, body in (("test", _ssh_node(impostor)), ("preproxy/probe", {"relay_url": relay_url})):
+        result = api_client.post(f"/api/v1/proxies/{path}", json=body).json()["data"]
+        assert result["ssh_host_key_change"] == change
+    assert impostor.passwords_received == 0
+
+    # Only the key that was shown can be accepted, and only by the user.
+    accept = {"endpoint": endpoint, "fingerprint": change["fingerprint"]}
+    assert api_client.post(trust, json={**accept, "fingerprint": change["saved_fingerprint"]}).status_code == 409
+    assert api_client.post(trust, json=accept, headers={"X-Moltskin-Agent": "test"}).status_code == 403
+    scoped = api_client.post("/api/v1/auth/tokens", json={"name": "agent", "scopes": ["browser-control"]}).json()["data"]
+    assert api_client.post(trust, json=accept, headers={"Authorization": f"Bearer {scoped['token']}"}).status_code == 403
+    assert api_client.post(check).json()["data"]["status"] == "failed"
+    assert impostor.passwords_received == 0
+
+    assert api_client.post(trust, json=accept).status_code == 200
+    assert api_client.post(trust, json=accept).status_code == 409
+    assert _pins() == {endpoint: _host_key_line(impostor.host_keys[0])}
+    assert api_client.post(check).json()["data"]["status"] in ("ok", "slow")
+
+
+@pytest.mark.parametrize("with_database", [True, False])
+def test_running_ssh_bridge_does_not_reconnect_to_another_host_key(data_dir, ssh_servers, probe_url, with_database):
+    if with_database:
+        db.init_db()
+    server = ssh_servers()
+    bridge = proxy_bridge.ProxyBridge(_ssh_node(server), relay_mode="off").start()
+    try:
+        assert _bridge_status(bridge, probe_url) == 200
+        impostor = ssh_servers.replace(server)
+        assert _bridge_status(bridge, probe_url) == 502
+        assert "主机密钥已变更" in bridge.last_error
+        assert impostor.passwords_received == 0
+        ssh_servers.replace(impostor, host_keys=server.host_keys)
+        assert _bridge_status(bridge, probe_url) == 200
+    finally:
+        bridge.close()
+    assert (data_dir / "moltskin.db").exists() is with_database  # the standalone launcher has none
+
+
+@pytest.mark.parametrize("relay_mode", ["always", "auto"])
+def test_changed_host_key_of_ssh_jump_host_is_refused(data_dir, ssh_servers, probe_url, relay_mode):
+    db.init_db()
+    jump, target = ssh_servers(), ssh_servers()
+    # Nothing answers on the direct route, so "auto" needs the jump host too.
+    node = _ssh_node(target)
+    options = {"relay_mode": "always", "relay_config": _ssh_node(jump), "allow_local_relay": True}
+    bridge = proxy_bridge.ProxyBridge(node, **options).start()
+    try:
+        assert _bridge_status(bridge, probe_url) == 200
+    finally:
+        bridge.close()
+
+    impostor = ssh_servers.replace(jump)
+    if relay_mode == "auto":
+        target.close()
+    target.passwords_received = 0
+    bridge = proxy_bridge.ProxyBridge(node, **{**options, "relay_mode": relay_mode}).start()
+    try:
+        assert _bridge_status(bridge, probe_url) == 502
+        assert "前置 SSH 隧道主机密钥已变更" in bridge.last_error
+    finally:
+        bridge.close()
+    assert (impostor.passwords_received, target.passwords_received) == (0, 0)
+
+
+def test_same_private_address_behind_two_jump_hosts_has_two_pins(data_dir, ssh_servers, probe_url):
+    db.init_db()
+    jump_a, jump_b, machine_a = ssh_servers(), ssh_servers(), ssh_servers()
+
+    def status_via(jump: _LoopbackSshServer, target: _LoopbackSshServer) -> int:
+        bridge = proxy_bridge.ProxyBridge(
+            _ssh_node(target), relay_mode="always", relay_config=_ssh_node(jump), allow_local_relay=True
+        ).start()
+        try:
+            return _bridge_status(bridge, probe_url)
+        finally:
+            bridge.close()
+
+    assert status_via(jump_a, machine_a) == 200
+    machine_b = ssh_servers.replace(machine_a)
+    assert status_via(jump_b, machine_b) == 200
+    assert status_via(jump_a, machine_b) == 502
+    address = f"127.0.0.1:{machine_a.port}"
+    pins = _pins()
+    assert pins[f"{address} via 127.0.0.1:{jump_a.port}"] == _host_key_line(machine_a.host_keys[0])
+    assert pins[f"{address} via 127.0.0.1:{jump_b.port}"] == _host_key_line(machine_b.host_keys[0])
+
+
+def test_public_server_keeps_its_pin_behind_a_jump_host(data_dir, monkeypatch, ssh_servers, probe_url):
+    db.init_db()
+    jump, server = ssh_servers(), ssh_servers()
+    monkeypatch.setattr(proxy_bridge.proxy_settings, "is_local_or_non_global_host", lambda host: False)
+    ssh_known_hosts.remember(f"127.0.0.1:{server.port}", _host_key_line(asyncssh.generate_private_key("ssh-ed25519")))
+    bridge = proxy_bridge.ProxyBridge(
+        _ssh_node(server), relay_mode="always", relay_config=_ssh_node(jump), allow_local_relay=True
+    ).start()
+    try:
+        assert _bridge_status(bridge, probe_url) == 502
+        assert "SSH 主机密钥已变更" in bridge.last_error
+    finally:
+        bridge.close()
+    assert (jump.passwords_received, server.passwords_received) == (1, 0)
+
+
+def test_refusals_of_similar_endpoints_are_not_mixed_up(caplog):
+    keys = [_host_key_line(asyncssh.generate_private_key("ssh-ed25519")) for _ in range(3)]
+    names = ["203.0.113.10:22", "203.0.113.10:22 via 198.51.100.1:22", "203.0.113.10:2222", "198.51.100.1:22"]
+    errors = {name: ssh_known_hosts.refuse(name, keys[i % 2], keys[2]) for i, name in enumerate(names)}
+    ssh_known_hosts.refuse(names[0], keys[0], keys[2])
+    for i, name in enumerate(names):
+        assert ssh_known_hosts.refusal_in(f"SSH {errors[name]}") == {
+            "endpoint": name,
+            "saved_fingerprint": ssh_known_hosts.fingerprint(keys[i % 2]),
+            "fingerprint": ssh_known_hosts.fingerprint(keys[2]),
+        }
+    assert ssh_known_hosts.refusal_in("SSH 认证失败") is None and ssh_known_hosts.refusal_in(None) is None
+    assert len(caplog.records) == len(names)  # one warning per change, however often a page retries
+
+
+def test_pinned_host_key_survives_additional_server_keys(data_dir, ssh_servers, probe_url):
+    db.init_db()
+    rsa = asyncssh.generate_private_key("ssh-rsa", key_size=2048)
+    server = ssh_servers(host_keys=[rsa])
+    for keys in ([rsa], [asyncssh.generate_private_key("ssh-ed25519"), rsa]):
+        server = ssh_servers.replace(server, host_keys=keys)
+        bridge = proxy_bridge.ProxyBridge(_ssh_node(server), relay_mode="off").start()
+        try:
+            assert _bridge_status(bridge, probe_url) == 200, bridge.last_error
+        finally:
+            bridge.close()
+    assert list(_pins().values()) == [_host_key_line(rsa)]
+
+
+def test_unreadable_or_conflicting_host_key_store_fails_closed(data_dir, monkeypatch, ssh_servers, probe_url):
+    db.init_db()
+    server = ssh_servers()
+
+    def status() -> tuple[int, str]:
+        bridge = proxy_bridge.ProxyBridge(_ssh_node(server), relay_mode="off").start()
+        try:
+            return _bridge_status(bridge, probe_url), bridge.last_error or ""
+        finally:
+            bridge.close()
+
+    def broken(_endpoint: str) -> str:
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ssh_known_hosts, "lookup", broken)
+        code, error = status()
+    assert code == 502 and "无法读取已保存的 SSH 主机密钥" in error
+    assert server.passwords_received == 0
+
+    # Another connection pinned a different key between our lookup and our login.
+    other = _host_key_line(asyncssh.generate_private_key("ssh-ed25519"))
+    ssh_known_hosts.remember(f"127.0.0.1:{server.port}", other)
+    with monkeypatch.context() as patch:
+        patch.setattr(ssh_known_hosts, "lookup", lambda _endpoint: "")
+        code, error = status()
+    assert code == 502 and "主机密钥已变更" in error
+    assert list(_pins().values()) == [other]
+
+
+def test_existing_database_gains_ssh_known_hosts_table(data_dir):
+    db.init_db()
+    with db.session() as conn:
+        conn.execute("DROP TABLE ssh_known_hosts")
+        conn.execute("DELETE FROM settings WHERE key='_db_schema_signature'")
+    assert ssh_known_hosts.lookup("203.0.113.10:22") == ""
+    db.init_db()
+    assert _pins() == {}
