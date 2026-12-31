@@ -308,14 +308,15 @@ export class MoltskinBrowser {
     return puppeteer.connect({ browserWSEndpoint: this.wsUrl, ...options });
   }
 
-  async close(timeoutMs = 5000) {
+  async close(timeoutMs = 10000) {
     if (this._closed) return;
     this._closed = true;
     try {
       if (!hasExited(this.process)) {
         const exited = new Promise((resolve) => this.process.once("exit", resolve));
+        const stopSignal = process.platform === "win32" ? "SIGTERM" : "SIGINT";
         try {
-          this.process.kill("SIGTERM");
+          this.process.kill(stopSignal);
         } catch {
           // ignore
         }

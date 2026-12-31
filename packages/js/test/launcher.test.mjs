@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { launchBrowser } from "../src/launcher.mjs";
+import { EventEmitter } from "node:events";
+import { launchBrowser, MoltskinBrowser } from "../src/launcher.mjs";
 
 test("restarting a profile waits for the new browser's DevToolsActivePort", async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "moltskin-restart-"));
@@ -33,5 +34,33 @@ test("restarting a profile waits for the new browser's DevToolsActivePort", asyn
     syncBuiltinESMExports();
     process.env = originalEnv;
     fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test("MoltskinBrowser.close() sends SIGINT on POSIX and SIGTERM on Windows (#373)", async () => {
+  const origDesc = Object.getOwnPropertyDescriptor(process, "platform");
+  try {
+    for (const [plat, expectedSig] of [
+      ["linux", "SIGINT"],
+      ["darwin", "SIGINT"],
+      ["win32", "SIGTERM"],
+    ]) {
+      Object.defineProperty(process, "platform", { value: plat, configurable: true });
+      const signals = [];
+      const child = new EventEmitter();
+      child.exitCode = null;
+      child.signalCode = null;
+      child.killed = false;
+      child.kill = (sig) => {
+        signals.push(sig);
+        child.exitCode = 0;
+        queueMicrotask(() => child.emit("exit", 0, null));
+      };
+      const browser = new MoltskinBrowser({ process: child, profileDir: "", temporary: false });
+      await browser.close();
+      assert.deepEqual(signals, [expectedSig], `expected ${expectedSig} on ${plat}`);
+    }
+  } finally {
+    if (origDesc) Object.defineProperty(process, "platform", origDesc);
   }
 });
