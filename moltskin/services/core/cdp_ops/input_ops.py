@@ -205,6 +205,7 @@ def dispatch_click_op(
         _emit_cursor(pdir, x, y, viewport_w, viewport_h, pressed=True)
         try:
             for idx in range(1, clicks + 1):
+                released = False
                 yield call(
                     "Input.dispatchMouseEvent",
                     {
@@ -218,11 +219,23 @@ def dispatch_click_op(
                     },
                     session_id=sid,
                 )
-                yield call(
-                    "Input.dispatchMouseEvent",
-                    {"type": "mouseReleased", "x": x, "y": y, "button": btn, "buttons": 0, "clickCount": idx},
-                    session_id=sid,
-                )
+                try:
+                    yield call(
+                        "Input.dispatchMouseEvent",
+                        {"type": "mouseReleased", "x": x, "y": y, "button": btn, "buttons": 0, "clickCount": idx},
+                        session_id=sid,
+                    )
+                    released = True
+                finally:
+                    if not released:
+                        try:
+                            yield call(
+                                "Input.dispatchMouseEvent",
+                                {"type": "mouseReleased", "x": x, "y": y, "button": btn, "buttons": 0, "clickCount": idx},
+                                session_id=sid,
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
         finally:
             _emit_cursor(pdir, x, y, viewport_w, viewport_h, pressed=False)
         return moves
@@ -233,6 +246,7 @@ def dispatch_click_op(
     cur_x, cur_y = x, y
     for idx in range(1, clicks + 1):
         _emit_cursor(pdir, cur_x, cur_y, viewport_w, viewport_h, pressed=True)
+        released = False
         try:
             yield call(
                 "Input.dispatchMouseEvent",
@@ -247,32 +261,44 @@ def dispatch_click_op(
                 },
                 session_id=sid,
             )
-            if idx == 1 and (timings["slip_dx"] or timings["slip_dy"]):
-                yield sleep(timings["hold_sec"] * 0.45)
-                cur_x = humanize.quantize_coord(cur_x + timings["slip_dx"], dpr)
-                cur_y = humanize.quantize_coord(cur_y + timings["slip_dy"], dpr)
+            try:
+                if idx == 1 and (timings["slip_dx"] or timings["slip_dy"]):
+                    yield sleep(timings["hold_sec"] * 0.45)
+                    cur_x = humanize.quantize_coord(cur_x + timings["slip_dx"], dpr)
+                    cur_y = humanize.quantize_coord(cur_y + timings["slip_dy"], dpr)
+                    yield call(
+                        "Input.dispatchMouseEvent",
+                        {
+                            "type": "mouseMoved",
+                            "x": cur_x,
+                            "y": cur_y,
+                            "button": btn,
+                            "buttons": mask,
+                            "force": 0.5,
+                        },
+                        session_id=sid,
+                    )
+                    _emit_cursor(pdir, cur_x, cur_y, viewport_w, viewport_h, pressed=True)
+                    moves += 1
+                    yield sleep(timings["hold_sec"] * 0.55)
+                else:
+                    yield sleep(timings["hold_sec"])
                 yield call(
                     "Input.dispatchMouseEvent",
-                    {
-                        "type": "mouseMoved",
-                        "x": cur_x,
-                        "y": cur_y,
-                        "button": btn,
-                        "buttons": mask,
-                        "force": 0.5,
-                    },
+                    {"type": "mouseReleased", "x": cur_x, "y": cur_y, "button": btn, "buttons": 0, "clickCount": idx},
                     session_id=sid,
                 )
-                _emit_cursor(pdir, cur_x, cur_y, viewport_w, viewport_h, pressed=True)
-                moves += 1
-                yield sleep(timings["hold_sec"] * 0.55)
-            else:
-                yield sleep(timings["hold_sec"])
-            yield call(
-                "Input.dispatchMouseEvent",
-                {"type": "mouseReleased", "x": cur_x, "y": cur_y, "button": btn, "buttons": 0, "clickCount": idx},
-                session_id=sid,
-            )
+                released = True
+            finally:
+                if not released:
+                    try:
+                        yield call(
+                            "Input.dispatchMouseEvent",
+                            {"type": "mouseReleased", "x": cur_x, "y": cur_y, "button": btn, "buttons": 0, "clickCount": idx},
+                            session_id=sid,
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
         finally:
             _emit_cursor(pdir, cur_x, cur_y, viewport_w, viewport_h, pressed=False)
         if idx < clicks:
@@ -454,55 +480,62 @@ def dispatch_typing_plan_op(sid: str, value: str, *, speed: float = 1.0):
             yield sleep(step.flight_sec)
         if step.kind == "key":
             modifiers = 8 if step.shift else 0
-            if step.shift:
-                yield call(
-                    "Input.dispatchKeyEvent",
-                    {
-                        "type": "rawKeyDown",
-                        "windowsVirtualKeyCode": 16,
-                        "key": "Shift",
-                        "code": "ShiftLeft",
-                        "modifiers": 8,
-                    },
-                    session_id=sid,
-                )
-            down_type = "rawKeyDown" if step.key == "Tab" else "keyDown"
-            down_params: dict[str, Any] = {
-                "type": down_type,
-                "windowsVirtualKeyCode": step.vk,
-                "key": step.key,
-                "code": step.code,
-                "modifiers": modifiers,
-            }
-            if step.key != "Tab":
-                down_params["text"] = step.text
-                down_params["unmodifiedText"] = step.text.lower() if step.shift and step.text.isalpha() else step.text
-            yield call("Input.dispatchKeyEvent", down_params, session_id=sid)
-            if step.dwell_sec > 0:
-                yield sleep(step.dwell_sec)
-            yield call(
-                "Input.dispatchKeyEvent",
-                {
-                    "type": "keyUp",
+            shift_held = False
+            try:
+                if step.shift:
+                    yield call(
+                        "Input.dispatchKeyEvent",
+                        {
+                            "type": "rawKeyDown",
+                            "windowsVirtualKeyCode": 16,
+                            "key": "Shift",
+                            "code": "ShiftLeft",
+                            "modifiers": 8,
+                        },
+                        session_id=sid,
+                    )
+                    shift_held = True
+                down_type = "rawKeyDown" if step.key == "Tab" else "keyDown"
+                down_params: dict[str, Any] = {
+                    "type": down_type,
                     "windowsVirtualKeyCode": step.vk,
                     "key": step.key,
                     "code": step.code,
                     "modifiers": modifiers,
-                },
-                session_id=sid,
-            )
-            if step.shift:
+                }
+                if step.key != "Tab":
+                    down_params["text"] = step.text
+                    down_params["unmodifiedText"] = step.text.lower() if step.shift and step.text.isalpha() else step.text
+                yield call("Input.dispatchKeyEvent", down_params, session_id=sid)
+                if step.dwell_sec > 0:
+                    yield sleep(step.dwell_sec)
                 yield call(
                     "Input.dispatchKeyEvent",
                     {
                         "type": "keyUp",
-                        "windowsVirtualKeyCode": 16,
-                        "key": "Shift",
-                        "code": "ShiftLeft",
-                        "modifiers": 0,
+                        "windowsVirtualKeyCode": step.vk,
+                        "key": step.key,
+                        "code": step.code,
+                        "modifiers": modifiers,
                     },
                     session_id=sid,
                 )
+            finally:
+                if shift_held:
+                    try:
+                        yield call(
+                            "Input.dispatchKeyEvent",
+                            {
+                                "type": "keyUp",
+                                "windowsVirtualKeyCode": 16,
+                                "key": "Shift",
+                                "code": "ShiftLeft",
+                                "modifiers": 0,
+                            },
+                            session_id=sid,
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
         else:
             yield call("Input.insertText", {"text": step.text}, session_id=sid)
     return len(plan)
