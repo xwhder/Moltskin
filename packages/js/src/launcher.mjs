@@ -5,14 +5,95 @@
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { defaultDataDir, ensureKernel } from "./kernels.mjs";
 import { hostOsFamily, loadOrCreateFingerprint } from "./presets.mjs";
 import { resolveProxy } from "./proxy-bridge.mjs";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 const SAFE_PROFILE_RE = /[^A-Za-z0-9._-]+/g;
+
+const MACOS_DESKTOP_SCREEN_DIMS = new Set([
+  "1920x1080", "2304x1296", "2560x1440", "3008x1692", "3840x2160",
+]);
+const MACOS_LAPTOP_SCREEN_DIMS = new Set([
+  "1280x800", "1280x832", "1352x878", "1440x900", "1470x956", "1496x967",
+  "1512x982", "1680x1050", "1710x1112", "1728x1117", "1800x1169", "2048x1280",
+]);
+const DESKTOP_ONLY_SCREEN_DIMS = new Set(["2560x1440", "3008x1692", "3840x2160"]);
+
+function screenDimsToken(chromiumScreen) {
+  if (!chromiumScreen) return "";
+  const base = String(chromiumScreen).split("|", 1)[0].split("@", 1)[0];
+  const parts = base.split("x");
+  if (parts.length >= 2 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1])) {
+    return `${parts[0]}x${parts[1]}`;
+  }
+  return "";
+}
+
+function resolveMediaDevicesArg(targetOs, crossOs, chromiumScreen, fp) {
+  const hasNoise = Boolean(fp.canvas_noise_seed || fp.audio_noise_seed || fp.client_rects_noise_seed);
+  if (!crossOs && !hasNoise) return "native";
+  if (targetOs === "android" || targetOs === "ios") return "virtual:mobile";
+  const dims = screenDimsToken(chromiumScreen);
+  if (targetOs === "macos") {
+    if (MACOS_LAPTOP_SCREEN_DIMS.has(dims)) return "virtual:laptop";
+    if (MACOS_DESKTOP_SCREEN_DIMS.has(dims)) return "virtual:desktop";
+    return "virtual:laptop";
+  }
+  return DESKTOP_ONLY_SCREEN_DIMS.has(dims) ? "virtual:desktop" : "virtual:laptop";
+}
+
+function resolveCrossOsFontsDir(binary) {
+  const candidates = [];
+  if (binary) {
+    const resolved = path.resolve(String(binary));
+    if (resolved.endsWith(".app")) {
+      candidates.push(path.join(resolved, "Contents", "Resources", "cross_os_fonts"));
+    } else if (
+      path.basename(path.dirname(resolved)) === "MacOS" &&
+      path.basename(path.dirname(path.dirname(resolved))) === "Contents" &&
+      path.basename(path.dirname(path.dirname(path.dirname(resolved)))).endsWith(".app")
+    ) {
+      candidates.push(path.join(path.dirname(path.dirname(resolved)), "Resources", "cross_os_fonts"));
+    } else {
+      candidates.push(path.join(path.dirname(resolved), "cross_os_fonts"));
+    }
+  }
+  if (hostOsFamily() !== "macos") {
+    candidates.push(path.join(REPO_ROOT, "chromium", "cross_os_fonts"));
+  }
+  for (const cand of candidates) {
+    if (fs.existsSync(path.join(cand, "windows", "selawik-regular.ttf"))) {
+      return cand;
+    }
+  }
+  return "";
+}
+
+function defaultCrossOsGpu(targetOs, targetArch = "") {
+  if (targetOs === "linux") {
+    return ["Google Inc. (Intel)", "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)", "intel", "gen-9", "linux-mesa"];
+  }
+  if (targetOs === "windows") {
+    return ["Google Inc. (Intel)", "ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E9B) Direct3D11 vs_5_0 ps_5_0, D3D11)", "intel", "gen-9", "windows-intel"];
+  }
+  if (targetOs === "macos") {
+    if (targetArch === "x86_64") {
+      return ["Google Inc. (Intel)", "ANGLE (Intel Inc., Intel(R) Iris(TM) Plus Graphics OpenGL Engine, OpenGL 4.1)", "intel", "gen-9", "macos-apple"];
+    }
+    return ["Google Inc. (Apple)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)", "apple", "metal-3", "macos-apple"];
+  }
+  if (targetOs === "android") return ["ARM", "Mali-G715", "arm", "valhall", "android-mali"];
+  if (targetOs === "ios") return ["Apple Inc.", "Apple GPU", "apple", "metal-3", "ios-apple"];
+  return null;
+}
 
 function resolveProfileDir(profile) {
   if (!profile) {
@@ -87,6 +168,10 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
     args.push("--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
     args.push("--webrtc-ip-handling-policy=disable_non_proxied_udp");
   }
+  const webrtcIp = String(options.webrtcPublicIp || "").trim();
+  if (webrtcIp && net.isIP(webrtcIp) && caps.has("moltskin-webrtc-public-ip")) {
+    args.push(`--moltskin-webrtc-public-ip=${webrtcIp}`);
+  }
 
   if (fp.chromium_user_agent) {
     const major = build.version.split(".")[0] || "159";
@@ -98,6 +183,13 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
   }
   if (fp.chromium_screen && caps.has("moltskin-screen-metrics")) {
     args.push(`--moltskin-screen-metrics=${fp.chromium_screen}`);
+    if (caps.has("moltskin-speech-factory-only") && String(fp.chromium_screen).includes("@")) {
+      const dprToken = String(fp.chromium_screen).split("@", 2)[1].split("|", 1)[0].trim();
+      const dprNum = Number.parseFloat(dprToken);
+      if (Number.isFinite(dprNum) && dprNum >= 0.5 && dprNum <= 4.0) {
+        args.push(`--force-device-scale-factor=${dprToken}`);
+      }
+    }
   }
   if (fp.browser_window_size) {
     args.push(`--window-size=${String(fp.browser_window_size).replace("x", ",")}`);
@@ -112,17 +204,32 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
   }
 
   const targetOs = String(fp.os_family || "");
-  const crossOs = targetOs && targetOs !== hostOsFamily();
+  const crossOs = Boolean(targetOs && targetOs !== hostOsFamily());
+  if (
+    targetOs === "windows" &&
+    (crossOs || fp.browser_language) &&
+    caps.has("moltskin-speech-voices")
+  ) {
+    args.push(`--moltskin-speech-voices=${fp.browser_language || "en-US"}`);
+  }
+  if (options.speechFactoryOnly && caps.has("moltskin-speech-factory-only")) {
+    args.push("--moltskin-speech-factory-only");
+  }
   if (crossOs && targetOs === "windows") {
     if (caps.has("moltskin-font-filter")) args.push("--moltskin-font-filter=windows");
-    if (caps.has("moltskin-speech-voices")) args.push(`--moltskin-speech-voices=${fp.browser_language || "en-US"}`);
   } else if (
     caps.has("moltskin-font-filter") &&
     caps.has("moltskin-font-filter-profiles") &&
     (crossOs || options.restrictLocalFonts) &&
-    ["windows", "macos", "linux"].includes(targetOs)
+    ["windows", "macos", "linux", "android", "ios"].includes(targetOs)
   ) {
     args.push(`--moltskin-font-filter=${targetOs}`);
+  }
+  if (crossOs && caps.has("moltskin-cross-os-fonts")) {
+    const crossFontsDir = resolveCrossOsFontsDir(build.binary);
+    if (crossFontsDir) {
+      args.push(`--moltskin-cross-os-fonts-dir=${crossFontsDir}`);
+    }
   }
   if (options.restrictLocalFonts && caps.has("moltskin-disable-local-font-access")) {
     args.push("--moltskin-disable-local-font-access");
@@ -131,6 +238,9 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
   if (targetOs === "android" || targetOs === "ios") {
     args.push("--touch-events=enabled", "--enable-viewport");
     blinkParts.push("primaryPointerType=2", "availablePointerTypes=2", "primaryHoverType=1", "availableHoverTypes=1");
+  } else if (crossOs && targetOs === "macos") {
+    args.push("--touch-events=disabled");
+    blinkParts.push("primaryPointerType=4", "availablePointerTypes=4", "primaryHoverType=2", "availableHoverTypes=2");
   }
   if (options.blockImages) {
     blinkParts.push("imagesEnabled=false");
@@ -175,13 +285,27 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
         }
       }
     }
-  } else if (crossOs && targetOs === "linux") {
-    if (caps.has("moltskin-webgl-info")) {
-      args.push("--moltskin-webgl-vendor=Mesa");
-      args.push("--moltskin-webgl-renderer=Mesa Intel(R) UHD Graphics 770 (ADL-S GT1)");
-    }
-    if (caps.has("moltskin-webgl-gpu-families")) {
-      args.push("--moltskin-webgl-profile=linux-mesa");
+  } else if (crossOs) {
+    const platParts = String(fp.chromium_platform || "").split(":");
+    const platArch = platParts.length >= 3 ? platParts[2] : "";
+    const defGpu = defaultCrossOsGpu(targetOs, platArch);
+    if (defGpu) {
+      const [vendor, renderer, gpuVendor, gpuArch, glProfile] = defGpu;
+      if (caps.has("moltskin-webgl-info")) {
+        args.push(`--moltskin-webgl-vendor=${vendor}`);
+        args.push(`--moltskin-webgl-renderer=${renderer}`);
+      }
+      if (caps.has("moltskin-webgpu")) {
+        args.push(`--moltskin-webgpu-vendor=${gpuVendor}`);
+        args.push(`--moltskin-webgpu-architecture=${gpuArch}`);
+      }
+      if (glProfile) {
+        if (caps.has("moltskin-webgl-gpu-families")) {
+          args.push(`--moltskin-webgl-profile=${glProfile}`);
+        } else if (caps.has("moltskin-webgl-params") && targetOs === "windows") {
+          args.push("--moltskin-webgl-profile=windows");
+        }
+      }
     }
   }
 
@@ -193,6 +317,9 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
   }
   if (fp.hardware_seed && caps.has("moltskin-hardware-profile")) {
     args.push(`--moltskin-hardware-seed=${fp.hardware_seed}`);
+  }
+  if (fp.hardware_seed && caps.has("moltskin-media-devices")) {
+    args.push(`--moltskin-media-devices=${resolveMediaDevicesArg(targetOs, crossOs, fp.chromium_screen, fp)}`);
   }
   if (fp.canvas_noise_seed && caps.has("moltskin-canvas-noise")) {
     args.push(`--moltskin-canvas-noise=${fp.canvas_noise_seed}`);
