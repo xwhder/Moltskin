@@ -376,19 +376,57 @@ def sample_click_timings(
 # ---------------------------------------------------------------------------
 
 
+_PLATFORM_WHEEL_NOTCH_PX: dict[str, int] = {
+    "windows": 100,
+    "linux": 120,
+    "macos": 40,
+}
+
+
+def wheel_notch_for_platform(os_family: str) -> int:
+    """Return the discrete mouse-wheel notch step in CSS pixels for ``os_family``."""
+    return _PLATFORM_WHEEL_NOTCH_PX.get(str(os_family or "").strip().lower(), 100)
+
+
 def generate_wheel_steps(
     delta_x: float,
     delta_y: float,
     *,
     speed: float = 1.0,
+    notch_px: int = 0,
     rng: random.Random | None = None,
 ) -> list[tuple[float, float, float]]:
-    """Decompose `(delta_x, delta_y)` into `(step_dx, step_dy, sleep_sec)` momentum frames."""
+    """Decompose `(delta_x, delta_y)` into integer `(step_dx, step_dy, sleep_sec)` frames.
+
+    Returns an empty list when both deltas are zero (no empty `(0, 0)` wheel event).
+    When ``notch_px > 0``, emits discrete whole-notch steps aligned with a real wheel.
+    """
     r = rng or random
     spd = max(0.25, min(float(speed or 1.0), 4.0))
-    mag = math.hypot(delta_x, delta_y)
+    dx = float(delta_x)
+    dy = float(delta_y)
+    if dx == 0.0 and dy == 0.0:
+        return []
+    mag = math.hypot(dx, dy)
+    if notch_px and notch_px > 0:
+        n_px = int(notch_px)
+        nx = int(math.copysign(max(1, round(abs(dx) / n_px)), dx)) if dx != 0.0 else 0
+        ny = int(math.copysign(max(1, round(abs(dy) / n_px)), dy)) if dy != 0.0 else 0
+        count = max(abs(nx), abs(ny))
+        steps: list[tuple[float, float, float]] = []
+        rx, ry = abs(nx), abs(ny)
+        sx_unit = float(n_px) if nx > 0 else -float(n_px)
+        sy_unit = float(n_px) if ny > 0 else -float(n_px)
+        for i in range(count):
+            sx = sx_unit if rx > 0 else 0.0
+            sy = sy_unit if ry > 0 else 0.0
+            rx = max(0, rx - 1)
+            ry = max(0, ry - 1)
+            dt = max(0.014, r.gauss(0.028 + 0.002 * i, 0.006)) / spd
+            steps.append((sx, sy, round(dt, 4)))
+        return steps
     if mag < 4.0:
-        return [(float(delta_x), float(delta_y), 0.012 / spd)]
+        return [(dx, dy, 0.012 / spd)]
 
     frames = max(5, min(14, int(round(5 + math.log1p(mag / 55.0) * 2.8))))
     # Impulse ramp-up (first 2 frames) + exponential momentum decay tail
@@ -403,22 +441,23 @@ def generate_wheel_steps(
         weights.append(w)
     w_sum = sum(weights)
 
-    rem_x = float(delta_x)
-    rem_y = float(delta_y)
-    steps: list[tuple[float, float, float]] = []
+    rem_x = float(round(dx))
+    rem_y = float(round(dy))
+    steps = []
     for i, w in enumerate(weights):
         if i == frames - 1:
-            sx, sy = round(rem_x, 2), round(rem_y, 2)
+            sx, sy = rem_x, rem_y
         else:
-            sx = round(delta_x * (w / w_sum), 2)
-            sy = round(delta_y * (w / w_sum), 2)
-            # Subtle off-axis finger drift on pure vertical flicks (sums back to 0 on final frame)
-            if delta_x == 0.0 and abs(delta_y) >= 80.0 and i < frames - 2:
-                sx = round(r.gauss(0.0, 0.45), 2)
+            sx = float(round(dx * (w / w_sum)))
+            sy = float(round(dy * (w / w_sum)))
             rem_x -= sx
             rem_y -= sy
+        if sx == 0.0 and sy == 0.0:
+            continue
         dt = max(0.008, r.gauss(0.014 + 0.0008 * i, 0.0025)) / spd
         steps.append((sx, sy, round(dt, 4)))
+    if not steps:
+        return [(dx, dy, 0.012 / spd)]
     return steps
 
 
@@ -506,7 +545,7 @@ def generate_typing_plan(
 
     For short inputs (``<= long_text_threshold`` chars), emits per-character physical
     keystrokes and 1–2 char CJK/emoji IME commits. For long-form bodies (articles,
-    multi-paragraph drafts), types an authentic physical lead-in (~28 chars) followed
+    multi-paragraph drafts), types an authentic physical lead-in (10–18 chars) followed
     by grapheme-safe sentence/paragraph composition bursts and physical Enter keys so
     1,500–10,000+ char drafts complete in ~2–3.5s without clipboard pollution or timeouts.
     """
@@ -546,7 +585,7 @@ def generate_typing_plan(
 
     n = len(text)
     is_long = long_text_threshold > 0 and n > long_text_threshold
-    # Determine grapheme-safe lead-in boundary (~28 chars) when adaptive long-text mode is active.
+    # Determine grapheme-safe lead-in boundary (10–18 chars) when adaptive long-text mode is active.
     lead_limit = n
     if is_long:
         probe = 0
@@ -562,25 +601,41 @@ def generate_typing_plan(
         if mapped is not None:
             key, code, vk, shift = mapped
             pair = (prev_ch + ch).lower()
-            if i == 0:
-                flight = r.uniform(0.035, 0.075)
-            elif pair in _FAST_BIGRAMS and not shift:
-                flight = r.gauss(0.042, 0.010)
-            elif prev_ch == ch:
-                # Same-key double tap
-                flight = r.gauss(0.068, 0.014)
-            elif ch in " ./-@_:" or shift != prev_shift:
-                flight = r.gauss(0.088, 0.022)
-            elif ch.isdigit():
-                flight = r.gauss(0.076, 0.018)
+            if is_long:
+                # Keep adaptive long-form articles comfortably within latency budget while retaining keystrokes.
+                if i == 0:
+                    flight = r.uniform(0.035, 0.075)
+                elif pair in _FAST_BIGRAMS and not shift:
+                    flight = r.gauss(0.042, 0.010)
+                elif prev_ch == ch:
+                    flight = r.gauss(0.068, 0.014)
+                elif ch in " ./-@_:" or shift != prev_shift:
+                    flight = r.gauss(0.088, 0.022)
+                elif ch.isdigit():
+                    flight = r.gauss(0.076, 0.018)
+                else:
+                    flight = r.gauss(0.058, 0.016)
+                dwell = max(0.024, min(0.092, r.gauss(0.048, 0.012))) / spd
             else:
-                flight = r.gauss(0.058, 0.016)
+                # Short-input dwell/flight tuned closer to measured human keystroke distributions (~85ms hold).
+                if i == 0:
+                    flight = r.uniform(0.045, 0.095)
+                elif pair in _FAST_BIGRAMS and not shift:
+                    flight = r.gauss(0.058, 0.014)
+                elif prev_ch == ch:
+                    flight = r.gauss(0.092, 0.018)
+                elif ch in " ./-@_:" or shift != prev_shift:
+                    flight = r.gauss(0.115, 0.026)
+                elif ch.isdigit():
+                    flight = r.gauss(0.095, 0.022)
+                else:
+                    flight = r.gauss(0.078, 0.020)
+                dwell = max(0.042, min(0.160, r.gauss(0.085, 0.018))) / spd
 
             # Occasional cognitive micro-hesitation (~5% probability)
             if i > 0 and r.random() < 0.05:
                 flight += r.uniform(0.095, 0.185)
 
-            dwell = max(0.024, min(0.092, r.gauss(0.048, 0.012))) / spd
             flight = max(0.016, min(0.32, flight)) / spd
             steps.append(
                 KeyStep(

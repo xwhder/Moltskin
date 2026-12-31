@@ -935,13 +935,15 @@ def scroll_op(
             else:
                 yield call("Input.dispatchMouseEvent", params, session_id=sid)
         ticks = len(wheel_steps)
-    else:
+    elif dx != 0.0 or dy != 0.0:
         yield call(
             "Input.dispatchMouseEvent",
             {"type": "mouseWheel", "x": cx, "y": cy, "deltaX": dx, "deltaY": dy},
             session_id=sid,
         )
         ticks = 1
+    else:
+        ticks = 0
 
     after = before
     deadline = time.monotonic() + (0.22 if use_human else 0.14)
